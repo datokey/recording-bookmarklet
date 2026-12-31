@@ -4,7 +4,7 @@ import { HttpError } from '../lib/http.js';
 export async function fetchStatistics(supabase, userId) {
   const { data, error } = await supabase
     .from('cases')
-    .select('id,recording_status,recorded_at,deleted_at')
+    .select('id,recording_status,recorded_at,deleted_at,case_origin:payload->fields->>caseOrigin')
     .eq('user_id', userId)
     .is('deleted_at', null)
     .limit(10000);

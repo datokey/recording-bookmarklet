@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CASE_ORIGINS } from '../data/options';
-import { validatePayload } from '../lib/payloadValidator';
+import { resolveCaseIdentifier, validatePayload } from '../lib/payloadValidator';
 
 export default function EditCaseDialog({ item, onClose, onSave }) {
   const dialogRef = useRef(null);
@@ -16,7 +16,8 @@ export default function EditCaseDialog({ item, onClose, onSave }) {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (item) {
-      setPrivyId(item.privy_id || '');
+      const identifier = resolveCaseIdentifier(item);
+      setPrivyId(identifier === '-' ? '' : identifier);
       setMerchantName(item.merchant_name || '');
       setCaseTitle(item.case_title || '');
       setCaseDetails(item.case_details || '');

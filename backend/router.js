@@ -21,6 +21,7 @@ import { deleteSessionByToken } from './services/sessionStore.js';
 import {
   createCase,
   listCases,
+  markCaseCopied,
   setRecordingStatus,
   softDeleteCase,
   updateCase,
@@ -158,6 +159,11 @@ async function handleCases(req, res, segments, method, searchParams) {
   if (segments.length === 3 && segments[2] === 'status' && method === 'PATCH') {
     const body = await readJsonBody(req);
     const updated = await setRecordingStatus(supabase, user.id, segments[1], body.status);
+    return sendJson(res, 200, updated);
+  }
+
+  if (segments.length === 3 && segments[2] === 'copied' && method === 'PATCH') {
+    const updated = await markCaseCopied(supabase, user.id, segments[1]);
     return sendJson(res, 200, updated);
   }
 

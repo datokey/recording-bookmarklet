@@ -1,18 +1,48 @@
 /* Ticket Prep — Shared payload validator & Asia/Jakarta date utilities (ES Module). */
 
 export const APP_ID = 'ticket-prep';
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const LEGACY_SCHEMA_VERSION = 2;
+export const LEGACY_SCHEMA_V3 = 3;
 export const OUTBOUND_LOCK = '-';
 export const JAKARTA_TZ = 'Asia/Jakarta';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DEFAULT_ORIGINS = ['Customer Care', 'Merchant'];
-const ALLOWED_KEYS = ['privyId', 'nik', 'phone', 'email', 'merchant', 'caseOrigin', 'outboundTicket', 'detailCases'];
+const ALLOWED_KEYS = ['privyId', 'nik', 'phone', 'email', 'merchant', 'requester', 'caseOrigin', 'outboundTicket', 'detailCases'];
+const V3_KEYS = ['privyId', 'nik', 'phone', 'email', 'merchant', 'caseOrigin', 'outboundTicket', 'detailCases'];
 const LEGACY_KEYS = ['privyId', 'nik', 'phone', 'email', 'caseOrigin', 'outboundTicket', 'detailCases'];
 
 export function cleanText(value) {
   return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+}
+
+export function buildRequesterName(merchant) {
+  const name = cleanText(merchant);
+  return name ? `Agen ${name}` : '';
+}
+
+const IDENTIFIER_FIELDS = ['nik', 'privyId', 'email', 'phone'];
+
+function usableIdentifier(value) {
+  const text = cleanText(value);
+  return text && text !== OUTBOUND_LOCK ? text : '';
+}
+
+export function identifierFromFields(fields) {
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return '';
+  for (const key of IDENTIFIER_FIELDS) {
+    const value = usableIdentifier(fields[key]);
+    if (value) return value;
+  }
+  return '';
+}
+
+export function resolveCaseIdentifier(item) {
+  const stored = usableIdentifier(item?.privy_id);
+  if (stored) return stored;
+  const fields = item?.payload?.fields || item?.fields;
+  return identifierFromFields(fields) || OUTBOUND_LOCK;
 }
 
 export function validatePayload(input, allowedOrigins) {
@@ -31,15 +61,17 @@ export function validatePayload(input, allowedOrigins) {
   if (data.app !== APP_ID) {
     return { valid: false, error: `Penanda "app" pada payload harus "${APP_ID}".` };
   }
-  const isLegacy = data.schemaVersion === LEGACY_SCHEMA_VERSION;
+  const isLegacyV2 = data.schemaVersion === LEGACY_SCHEMA_VERSION;
+  const isLegacyV3 = data.schemaVersion === LEGACY_SCHEMA_V3;
+  const isLegacy = isLegacyV2 || isLegacyV3;
   if (data.schemaVersion !== SCHEMA_VERSION && !isLegacy) {
-    return { valid: false, error: 'schemaVersion tidak didukung (harus 3 atau legacy 2).' };
+    return { valid: false, error: 'schemaVersion tidak didukung (harus 4 atau legacy 2/3).' };
   }
   const f = data.fields;
   if (!f || typeof f !== 'object' || Array.isArray(f)) {
     return { valid: false, error: 'Payload harus memiliki objek "fields".' };
   }
-  const allowedKeys = isLegacy ? LEGACY_KEYS : ALLOWED_KEYS;
+  const allowedKeys = isLegacyV2 ? LEGACY_KEYS : isLegacyV3 ? V3_KEYS : ALLOWED_KEYS;
   const unknownKeys = Object.keys(f).filter((k) => !allowedKeys.includes(k));
   if (unknownKeys.length) {
     return { valid: false, error: `Field tidak dikenal di payload: ${unknownKeys.join(', ')}.` };
@@ -72,9 +104,18 @@ export function validatePayload(input, allowedOrigins) {
     return { valid: false, error: 'Outbound Ticket harus bernilai "-".' };
   }
 
-  if (!isLegacy) {
+  if (!isLegacyV2) {
     if (typeof f.merchant !== 'string' || !cleanText(f.merchant) || cleanText(f.merchant) === OUTBOUND_LOCK) {
       return { valid: false, error: 'Nama Merchant wajib diisi dan tidak boleh "-".' };
+    }
+  }
+
+  if (data.schemaVersion === SCHEMA_VERSION) {
+    if (typeof f.requester !== 'string' || !cleanText(f.requester)) {
+      return { valid: false, error: 'Requester wajib diisi pada payload schemaVersion 4.' };
+    }
+    if (cleanText(f.requester) !== buildRequesterName(f.merchant)) {
+      return { valid: false, error: 'Requester harus bernilai "Agen " diikuti Nama Merchant.' };
     }
   }
 

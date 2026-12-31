@@ -15,14 +15,16 @@ import {
 } from 'lucide-react';
 import { CASE_ORIGINS } from '../data/options';
 import { ticketPrepBookmarklet } from '../data/bookmarklet';
-import { SCHEMA_VERSION, cleanText } from '../lib/payloadValidator';
+import { SCHEMA_VERSION, buildRequesterName, cleanText } from '../lib/payloadValidator';
+import { MERCHANT_COUNT } from '../lib/merchantSearch';
 import DetailCombobox, { canonicalDetailFor } from './DetailCombobox';
+import MerchantCombobox from './MerchantCombobox';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const FIELD_ORDER = ['privyId', 'nik', 'phone', 'email', 'merchant', 'caseOrigin', 'detailCases'];
 const FIELD_LABELS = {
   privyId: 'PrivyID',
-  nik: 'NIK/Passport',
+  nik: 'NIK/Passport/Ref',
   phone: 'Nomor HP',
   email: 'Email',
   merchant: 'Nama Merchant',
@@ -82,6 +84,7 @@ function validateValues(values) {
           ...(trimmed.phone ? { phone: trimmed.phone } : {}),
           ...(trimmed.email ? { email: trimmed.email } : {}),
           merchant: trimmed.merchant,
+          requester: buildRequesterName(trimmed.merchant),
           caseOrigin: trimmed.caseOrigin,
           outboundTicket: '-',
           detailCases: trimmed.detailCases,
@@ -92,6 +95,7 @@ function validateValues(values) {
 }
 
 export default function RecorderView({
+  authenticated,
   onCopyText,
   onToast,
   onSaveCase,
@@ -101,6 +105,8 @@ export default function RecorderView({
   const [touched, setTouched] = useState(() => new Set());
   const [submitted, setSubmitted] = useState(false);
   const [copiedPayload, setCopiedPayload] = useState(null);
+  const [recordedPayload, setRecordedPayload] = useState(null);
+  const [copyBusy, setCopyBusy] = useState(false);
 
   const refs = {
     privyId: useRef(null),
@@ -155,8 +161,27 @@ export default function RecorderView({
       return {
         tone: 'incomplete',
         icon: '•',
-        title: 'Belum siap disalin',
+        title: authenticated ? 'Belum siap disalin & disimpan' : 'Belum siap disalin',
         desc: `Lengkapi ${errorList.length} field: ${names}`,
+      };
+    }
+    if (copyBusy) {
+      return {
+        tone: 'ready',
+        icon: <ArrowRight size={14} strokeWidth={2.2} />,
+        title: 'Menyalin & menyimpan…',
+        desc: 'Case akan disimpan dengan status RECORDED.',
+      };
+    }
+    if (authenticated && recordedPayload && recordedPayload === payloadText) {
+      const copyOk = copiedPayload === payloadText;
+      return {
+        tone: 'copied',
+        icon: <Check size={14} strokeWidth={2.5} />,
+        title: copyOk ? 'Payload tersalin & case RECORDED' : 'Case tersimpan sebagai RECORDED',
+        desc: copyOk
+          ? `Case ${trimmed.merchant} tersimpan. Buka tab New Ticket, lalu klik bookmarklet Isi Tiket Zendesk.`
+          : 'Payload tidak ada di clipboard. Gunakan dialog salin manual bila perlu.',
       };
     }
     if (copiedPayload && copiedPayload === payloadText) {
@@ -164,22 +189,28 @@ export default function RecorderView({
         tone: 'copied',
         icon: <Check size={14} strokeWidth={2.5} />,
         title: 'Payload sudah tersalin',
-        desc: `Termasuk Nama Merchant: ${trimmed.merchant}. Buka tab New Ticket, lalu klik bookmarklet Isi Tiket Zendesk.`,
+        desc: authenticated
+          ? `Termasuk Nama Merchant: ${trimmed.merchant}. Klik ulang untuk menyalin ulang sekaligus menyimpan status RECORDED.`
+          : `Termasuk Nama Merchant: ${trimmed.merchant}. Buka tab New Ticket, lalu klik bookmarklet Isi Tiket Zendesk.`,
       };
     }
     if (copiedPayload) {
       return {
         tone: 'ready',
         icon: <ArrowRight size={14} strokeWidth={2.2} />,
-        title: 'Siap disalin ulang',
-        desc: 'Ada perubahan yang belum disalin ke clipboard.',
+        title: authenticated ? 'Siap disalin ulang & disimpan' : 'Siap disalin ulang',
+        desc: authenticated
+          ? 'Ada perubahan yang belum disalin atau disimpan sebagai RECORDED.'
+          : 'Ada perubahan yang belum disalin ke clipboard.',
       };
     }
     return {
       tone: 'ready',
       icon: <ArrowRight size={14} strokeWidth={2.2} />,
-      title: 'Siap disalin',
-      desc: 'Semua field wajib sudah lengkap.',
+      title: authenticated ? 'Siap disalin & disimpan' : 'Siap disalin',
+      desc: authenticated
+        ? 'Semua field wajib lengkap. Case akan tersimpan dengan status RECORDED.'
+        : 'Semua field wajib sudah lengkap.',
     };
   }
 
@@ -189,20 +220,40 @@ export default function RecorderView({
       onToast('Lengkapi field yang ditandai sebelum menyalin payload.', 'error');
       return;
     }
-    const ok = await onCopyText(
-      payloadText,
-      'Pilih semua teks payload, salin dengan Ctrl+C, lalu tempel secara manual saat bookmarklet memintanya.'
-    );
-    setSubmitted(false);
-    if (!ok) {
-      onToast('Clipboard tidak dapat diakses. Gunakan dialog salin manual.', 'error');
+    if (copyBusy || savingCase) return;
+
+    if (!authenticated) {
+      const ok = await onCopyText(
+        payloadText,
+        'Pilih semua teks payload, salin dengan Ctrl+C, lalu tempel secara manual saat bookmarklet memintanya.'
+      );
+      setSubmitted(false);
+      if (!ok) {
+        onToast('Clipboard tidak dapat diakses. Gunakan dialog salin manual.', 'error');
+        return;
+      }
+      setCopiedPayload(payloadText);
+      onToast(
+        `Payload tersalin untuk Nama Merchant "${payload.fields.merchant}". Buka New Ticket, lalu klik bookmarklet di tab Zendesk.`,
+        'success'
+      );
       return;
     }
-    setCopiedPayload(payloadText);
-    onToast(
-      `Payload tersalin untuk Nama Merchant "${payload.fields.merchant}". Buka New Ticket, lalu klik bookmarklet di tab Zendesk.`,
-      'success'
-    );
+
+    setCopyBusy(true);
+    try {
+      const ok = await onCopyText(
+        payloadText,
+        'Pilih semua teks payload, salin dengan Ctrl+C, lalu tempel secara manual saat bookmarklet memintanya.'
+      );
+      setSubmitted(false);
+      setCopiedPayload(ok ? payloadText : null);
+      setRecordedPayload(null);
+      const saved = await onSaveCase(payload, 'recorded', ok);
+      if (saved) setRecordedPayload(payloadText);
+    } finally {
+      setCopyBusy(false);
+    }
   }
 
   async function handleSaveClick() {
@@ -211,6 +262,7 @@ export default function RecorderView({
       onToast('Lengkapi semua field wajib sebelum menyimpan case.', 'error');
       return;
     }
+    if (copyBusy || savingCase) return;
     await onSaveCase(payload);
   }
 
@@ -232,6 +284,7 @@ export default function RecorderView({
     setTouched(new Set());
     setSubmitted(false);
     setCopiedPayload(null);
+    setRecordedPayload(null);
     onToast('Formulir dibersihkan. Clipboard tidak diubah.', 'info');
     refs.privyId.current?.focus();
   }
@@ -250,6 +303,11 @@ export default function RecorderView({
   }
 
   const status = statusInfo();
+  const actionsBusy = savingCase || copyBusy;
+  const copyButtonLabel = authenticated
+    ? (copyBusy ? 'Menyalin & menyimpan…' : 'Salin payload & simpan')
+    : 'Salin payload';
+  const saveButtonLabel = savingCase && !copyBusy ? 'Menyimpan…' : 'Simpan ke Case Management';
 
   return (
     <main id="main" className="shell layout">
@@ -257,7 +315,9 @@ export default function RecorderView({
         <section className="intro" aria-labelledby="page-title">
           <h1 id="page-title">Siapkan data tiket Zendesk</h1>
           <p className="intro-text">
-            Isi field rutin, salin payload JSON, lalu jalankan bookmarklet di tab New Ticket.
+            {authenticated
+              ? 'Isi field rutin, salin payload JSON sekaligus simpan case sebagai RECORDED, lalu jalankan bookmarklet di tab New Ticket.'
+              : 'Isi field rutin, salin payload JSON, lalu jalankan bookmarklet di tab New Ticket.'}
           </p>
         </section>
 
@@ -267,7 +327,7 @@ export default function RecorderView({
               <div className="card-head">
                 <div>
                   <h2 className="card-title" id="customer-heading">Data pelanggan</h2>
-                  <p className="card-desc">Field identitas yang diisi otomatis ke form Zendesk.</p>
+                  <p className="card-desc">Data pelanggan dan kategori tiket untuk form Zendesk.</p>
                 </div>
               </div>
 
@@ -296,7 +356,7 @@ export default function RecorderView({
 
                 <div className="field">
                   <div className="label-row">
-                    <label className="field-label" htmlFor="nik">NIK/Passport</label>
+                    <label className="field-label" htmlFor="nik">NIK/Passport/Ref</label>
                     <span className="optional-tag">Opsional</span>
                   </div>
                   <input
@@ -372,41 +432,21 @@ export default function RecorderView({
                     </label>
                     <span className="lookup-tag">Lookup Zendesk</span>
                   </div>
-                  <input
-                    ref={refs.merchant}
-                    className={`input${showError('merchant') ? ' is-invalid' : ''}`}
-                    id="merchant"
-                    type="text"
-                    placeholder="Contoh: Bank BRI"
-                    aria-required="true"
-                    aria-describedby="merchant-hint"
-                    aria-invalid={!!showError('merchant')}
-                    autoComplete="off"
-                    spellCheck={false}
+                  <MerchantCombobox
+                    inputRef={refs.merchant}
                     value={values.merchant}
-                    onChange={(e) => setValues((v) => ({ ...v, merchant: e.target.value }))}
-                    onBlur={() => {
-                      setValues((v) => ({ ...v, merchant: cleanText(v.merchant) }));
-                      markTouched('merchant');
-                    }}
+                    onChange={(next) => setValues((v) => ({ ...v, merchant: next }))}
+                    onBlurCommit={() => markTouched('merchant')}
+                    error={showError('merchant')}
+                    invalid={!!showError('merchant')}
                   />
                   <p className="field-hint" id="merchant-hint">
-                    Tulis persis seperti nama merchant di lookup Zendesk; bookmarklet akan mencarinya otomatis.
+                    Ketik untuk mencari dari {MERCHANT_COUNT.toLocaleString('id-ID')} nama merchant Zendesk. Nama harus sama persis dengan lookup Zendesk; teks bebas tetap bisa dipakai.
+                    {trimmed.merchant && trimmed.merchant !== '-' ? ` Requester otomatis: ${buildRequesterName(trimmed.merchant)}.` : ''}
                   </p>
                   {showError('merchant') && <p className="field-error" id="merchant-error">{showError('merchant')}</p>}
                 </div>
-              </div>
-            </section>
 
-            <section className="card form-card" aria-labelledby="case-heading">
-              <div className="card-head">
-                <div>
-                  <h2 className="card-title" id="case-heading">Klasifikasi tiket</h2>
-                  <p className="card-desc">Field kategori pada General Ticket Form.</p>
-                </div>
-              </div>
-
-              <div className="form-grid">
                 <div className="field">
                   <label className="field-label" htmlFor="caseOrigin">
                     Case Origin <span className="required" aria-hidden="true">*</span>
@@ -437,26 +477,6 @@ export default function RecorderView({
                 </div>
 
                 <div className="field">
-                  <label className="field-label" htmlFor="outboundTicket">Outbound Ticket</label>
-                  <div className="locked-shell">
-                    <input
-                      className="input locked-input"
-                      id="outboundTicket"
-                      type="text"
-                      value="-"
-                      readOnly
-                      aria-readonly="true"
-                      aria-describedby="outbound-hint"
-                    />
-                    <span className="lock-badge" aria-hidden="true">
-                      <Lock size={13} strokeWidth={2.2} />
-                      Terkunci
-                    </span>
-                  </div>
-                  <p className="field-hint" id="outbound-hint">Selalu dikunci ke “-”; tidak ada pilihan lain.</p>
-                </div>
-
-                <div className="field field--full">
                   <label className="field-label" htmlFor="detailCases">
                     Detail Cases <span className="required" aria-hidden="true">*</span>
                   </label>
@@ -497,7 +517,14 @@ export default function RecorderView({
           </div>
 
           <ol className="flow-list">
-            <li className="flow-step"><span className="flow-num" aria-hidden="true">1</span><span>Isi formulir, lalu klik <strong>Salin payload</strong>.</span></li>
+            <li className="flow-step">
+              <span className="flow-num" aria-hidden="true">1</span>
+              {authenticated ? (
+                <span>Isi formulir, lalu klik <strong>Salin payload &amp; simpan</strong>. Case otomatis tersimpan sebagai <strong>RECORDED</strong>.</span>
+              ) : (
+                <span>Isi formulir, lalu klik <strong>Salin payload</strong>.</span>
+              )}
+            </li>
             <li className="flow-step"><span className="flow-num" aria-hidden="true">2</span><span>Buka <strong>New Ticket</strong> dengan form <strong>General Ticket Form</strong>.</span></li>
             <li className="flow-step"><span className="flow-num" aria-hidden="true">3</span><span>Klik bookmarklet <strong>Isi Tiket Zendesk</strong> di bilah bookmark.</span></li>
             <li className="flow-step"><span className="flow-num" aria-hidden="true">4</span><span>Periksa hasilnya, lengkapi field manual, lalu <strong>Submit manual</strong>.</span></li>
@@ -511,19 +538,24 @@ export default function RecorderView({
             </div>
           </div>
 
-          <button className="btn btn-primary btn-block" type="button" onClick={handleCopyPayload}>
+          <button
+            className="btn btn-primary btn-block"
+            type="button"
+            disabled={actionsBusy}
+            onClick={handleCopyPayload}
+          >
             <Copy size={16} strokeWidth={2} aria-hidden="true" />
-            Salin payload
+            {copyButtonLabel}
           </button>
 
           <button
             className="btn btn-secondary btn-block"
             type="button"
-            disabled={savingCase}
+            disabled={actionsBusy}
             onClick={handleSaveClick}
           >
             <Save size={16} strokeWidth={2} aria-hidden="true" />
-            {savingCase ? 'Menyimpan…' : 'Simpan ke Case Management'}
+            {saveButtonLabel}
           </button>
 
           <a
@@ -601,7 +633,7 @@ export default function RecorderView({
           </pre>
           <p className="preview-foot">
             <Lock size={13} strokeWidth={2} aria-hidden="true" />
-            app: ticket-prep · schemaVersion: 3
+            app: ticket-prep · schemaVersion: {SCHEMA_VERSION}
           </p>
         </section>
       </aside>

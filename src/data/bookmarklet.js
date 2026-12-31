@@ -3,13 +3,15 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
     'use strict';
 
     var APP_ID = 'ticket-prep';
-    var SCHEMA_VERSION = 3;
+    var SCHEMA_VERSION = 4;
     var LEGACY_SCHEMA_VERSION = 2; // payload lama (tanpa Nama Merchant) tetap diterima
+    var LEGACY_SCHEMA_V3 = 3; // payload dengan Nama Merchant, tanpa Requester
     var FORM_NAME = 'General Ticket Form';
     var OUTBOUND_LOCK = '-';
     var HOST_ID = 'ticket-prep-panel-host';
     var ORIGINS = ['Customer Care', 'Merchant'];
-    var ALLOWED_KEYS = ['privyId', 'nik', 'phone', 'email', 'merchant', 'caseOrigin', 'outboundTicket', 'detailCases'];
+    var ALLOWED_KEYS = ['privyId', 'nik', 'phone', 'email', 'merchant', 'requester', 'caseOrigin', 'outboundTicket', 'detailCases'];
+    var V3_KEYS = ['privyId', 'nik', 'phone', 'email', 'merchant', 'caseOrigin', 'outboundTicket', 'detailCases'];
     var LEGACY_KEYS = ['privyId', 'nik', 'phone', 'email', 'caseOrigin', 'outboundTicket', 'detailCases'];
     var AUTO_FIELDS = ['Jenis Kasus', 'Jenis Log', 'Department'];
     var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -38,6 +40,18 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       triggerSelector: '[data-garden-id="dropdowns.combobox.trigger"]',
       inputSelector: 'input[role="combobox"][data-garden-id="dropdowns.combobox.input"]',
       searchTimeoutMs: 1600,
+      settleMs: 450
+    };
+
+    // Field Requester adalah combobox pencarian user Zendesk. Bookmarklet hanya
+    // memilih user yang sudah ada dengan nama persis; tidak pernah membuat user
+    // baru lewat opsi "Add user".
+    var REQUESTER = {
+      fieldSelector: '[data-test-id="ticket-system-field-requester"]',
+      label: 'Requester',
+      triggerSelector: '[data-garden-id="dropdowns.combobox.trigger"]',
+      inputSelector: 'input[role="combobox"]',
+      searchTimeoutMs: 1800,
       settleMs: 450
     };
 
@@ -233,15 +247,16 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       if (data.app !== APP_ID) {
         return { error: 'Payload bukan dari aplikasi Ticket Prep (penanda app tidak cocok).' };
       }
-      var isLegacy = data.schemaVersion === LEGACY_SCHEMA_VERSION;
-      if (data.schemaVersion !== SCHEMA_VERSION && !isLegacy) {
+      var isLegacyV2 = data.schemaVersion === LEGACY_SCHEMA_VERSION;
+      var isLegacyV3 = data.schemaVersion === LEGACY_SCHEMA_V3;
+      if (data.schemaVersion !== SCHEMA_VERSION && !isLegacyV2 && !isLegacyV3) {
         return { error: 'Versi payload tidak didukung. Gunakan aplikasi Ticket Prep versi terbaru.' };
       }
       var f = data.fields;
       if (!f || typeof f !== 'object' || Array.isArray(f)) {
         return { error: 'Payload tidak memiliki objek fields.' };
       }
-      var allowedKeys = isLegacy ? LEGACY_KEYS : ALLOWED_KEYS;
+      var allowedKeys = isLegacyV2 ? LEGACY_KEYS : isLegacyV3 ? V3_KEYS : ALLOWED_KEYS;
       var unknown = Object.keys(f).filter(function (key) { return allowedKeys.indexOf(key) === -1; });
       if (unknown.length) {
         return { error: 'Payload berisi field yang tidak dikenal: ' + shorten(unknown.join(', '), 80) + '.' };
@@ -275,7 +290,8 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         return { error: 'Detail Cases wajib diisi di payload.' };
       }
       out.detailCases = f.detailCases.trim();
-      if (isLegacy) {
+      out.requester = '';
+      if (isLegacyV2) {
         out.merchant = '';
       } else {
         if (typeof f.merchant !== 'string' || !f.merchant.trim()) {
@@ -284,6 +300,18 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         out.merchant = clean(f.merchant);
         if (out.merchant === OUTBOUND_LOCK) {
           return { error: 'Nama Merchant di payload tidak valid.' };
+        }
+        var expectedRequester = 'Agen ' + out.merchant;
+        if (isLegacyV3) {
+          out.requester = expectedRequester;
+        } else {
+          if (typeof f.requester !== 'string' || !f.requester.trim()) {
+            return { error: 'Requester wajib diisi di payload.' };
+          }
+          out.requester = clean(f.requester);
+          if (out.requester !== expectedRequester) {
+            return { error: 'Requester di payload harus "Agen " diikuti Nama Merchant.' };
+          }
         }
       }
       return { fields: out };
@@ -431,11 +459,11 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       }
     }
 
-    async function waitForMerchantControl(timeout) {
+    async function waitForLookupControl(config, timeout) {
       var end = Date.now() + timeout;
       while (true) {
         ensureCurrent();
-        var control = findMerchantControl();
+        var control = findLookupControl(config);
         if (control) return control;
         if (Date.now() >= end) return null;
         await sleep(80);
@@ -861,8 +889,8 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
 
     /* ---------- Nama Merchant (lookup dengan pencarian) ---------- */
 
-    function merchantLabelMatches(scope) {
-      var wanted = normalizeLabel(MERCHANT.label);
+    function lookupLabelMatches(scope, config) {
+      var wanted = normalizeLabel(config.label);
       var labels = scope.querySelectorAll('label, [data-garden-id="dropdowns.combobox.label"]');
       for (var i = 0; i < labels.length; i += 1) {
         if (normalizeLabel(labels[i].textContent) === wanted) return true;
@@ -870,15 +898,15 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       return normalizeLabel(scope.getAttribute && scope.getAttribute('aria-label')) === wanted;
     }
 
-    function findMerchantControl() {
+    function findLookupControl(config) {
       var scopes = [];
       function addScope(el) {
         if (el && scopes.indexOf(el) === -1) scopes.push(el);
       }
       var roots = [];
-      if (MERCHANT.fieldSelector) {
+      if (config.fieldSelector) {
         try {
-          roots = Array.prototype.slice.call(document.querySelectorAll(MERCHANT.fieldSelector));
+          roots = Array.prototype.slice.call(document.querySelectorAll(config.fieldSelector));
         } catch (err) {
           roots = [];
         }
@@ -896,23 +924,31 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         for (var i = 0; i < nested.length; i += 1) addScope(nested[i]);
         if (!nested.length) addScope(root);
       });
-      // Cadangan: semua field combobox Garden, tetap harus berlabel "Nama Merchant".
+      // Cadangan: semua field combobox Garden, tetap harus berlabel sesuai config.
       var fields = document.querySelectorAll('[data-garden-id="dropdowns.combobox.field"]');
       for (var j = 0; j < fields.length; j += 1) addScope(fields[j]);
 
       for (var k = 0; k < scopes.length; k += 1) {
         var scope = scopes[k];
         if (!isVisible(scope)) continue;
-        if (!merchantLabelMatches(scope)) continue;
-        var trigger = scope.querySelector(MERCHANT.triggerSelector) || scope.querySelector('[data-garden-id="dropdowns.combobox.trigger"]');
-        var input = scope.querySelector(MERCHANT.inputSelector) || scope.querySelector('input[role="combobox"]');
+        if (!lookupLabelMatches(scope, config)) continue;
+        var trigger = scope.querySelector(config.triggerSelector) || scope.querySelector('[data-garden-id="dropdowns.combobox.trigger"]');
+        var input = scope.querySelector(config.inputSelector) || scope.querySelector('input[role="combobox"]');
         if (!trigger && !input) continue;
         return { field: scope, trigger: trigger, input: input };
       }
       return null;
     }
 
-    function merchantDisplay(control) {
+    function findMerchantControl() {
+      return findLookupControl(MERCHANT);
+    }
+
+    function findRequesterControl() {
+      return findLookupControl(REQUESTER);
+    }
+
+    function lookupDisplay(control) {
       if (!control) return '';
       var text = readText(control.trigger);
       if (!text) {
@@ -920,6 +956,47 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         if (valueEl) text = readText(valueEl);
       }
       return text;
+    }
+
+    function merchantDisplay(control) {
+      return lookupDisplay(control);
+    }
+
+    function controlLines(el) {
+      if (!el) return [];
+      var raw = String(el.innerText || el.textContent || '');
+      return raw.split(/\r?\n/).map(clean).filter(Boolean);
+    }
+
+    function requesterPlaceholder(control) {
+      var fromInput = control && control.input ? clean(control.input.getAttribute('placeholder')) : '';
+      return fromInput || 'search name or contact info';
+    }
+
+    function requesterDisplay(control) {
+      if (!control) return '';
+      var text = lookupDisplay(control);
+      if (!text || text === OUTBOUND_LOCK) return '';
+      if (text.toLowerCase() === requesterPlaceholder(control).toLowerCase()) return '';
+      return text;
+    }
+
+    function requesterPrimary(control) {
+      if (!control) return '';
+      var lines = controlLines(control.trigger);
+      var first = lines.length ? lines[0] : '';
+      if (!first) return '';
+      if (first.toLowerCase() === requesterPlaceholder(control).toLowerCase()) return '';
+      return first;
+    }
+
+    function requesterMatches(control, wanted) {
+      if (!control) return false;
+      var display = requesterDisplay(control);
+      if (!display) return false;
+      if (display === wanted) return true;
+      var primary = requesterPrimary(control);
+      return !!primary && primary === wanted;
     }
 
     function matchMerchantOption(options, wanted) {
@@ -967,6 +1044,82 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       }
     }
 
+    function optionPrimaryText(option) {
+      var lines = controlLines(option);
+      return lines.length ? lines[0] : readText(option);
+    }
+
+    function requesterOptionKind(option) {
+      var testId = String((option && option.getAttribute && option.getAttribute('data-test-id')) || '');
+      var text = readText(option);
+      if (/-loading$/i.test(testId) || /^loading\b/i.test(text)) return 'ignore';
+      if (/-add$/i.test(testId) || /^add user$/i.test(text)) return 'add';
+      return 'user';
+    }
+
+    function requesterUserOptions(options) {
+      return options.filter(function (option) { return requesterOptionKind(option) === 'user'; });
+    }
+
+    function hasRequesterLoadingOption(options) {
+      return options.some(function (option) { return requesterOptionKind(option) === 'ignore'; });
+    }
+
+    function matchRequesterOption(options, wanted) {
+      // Hanya nama user yang persis sama; opsi "Add user" tidak pernah dipilih.
+      var users = requesterUserOptions(options);
+      var fullExact = users.find(function (option) { return readText(option) === wanted; });
+      if (fullExact) return fullExact;
+      return users.find(function (option) { return optionPrimaryText(option) === wanted; }) || null;
+    }
+
+    async function waitForRequesterOption(wanted, timeout) {
+      var end = Date.now() + timeout;
+      var settleMs = Number(REQUESTER.settleMs) > 0 ? Number(REQUESTER.settleMs) : 450;
+      var seen = [];
+      var lastSignature = '';
+      var stableSince = 0;
+      while (true) {
+        ensureCurrent();
+        var rawOptions = optionsIn(visibleMenus());
+        var loading = hasRequesterLoadingOption(rawOptions);
+        var users = requesterUserOptions(rawOptions);
+        var match = matchRequesterOption(rawOptions, wanted);
+        if (match) return { match: match, options: users };
+        if (users.length) seen = users;
+        if (!loading && rawOptions.length) {
+          var signature = users.map(readText).join('\u0001');
+          if (!users.length) {
+            // Hanya ada opsi "Add user" (atau opsi non-user lain).
+            if (!stableSince) stableSince = Date.now();
+          } else if (signature !== lastSignature) {
+            lastSignature = signature;
+            stableSince = Date.now();
+          }
+          if (stableSince && Date.now() - stableSince >= settleMs) {
+            return { match: null, options: users };
+          }
+        } else {
+          stableSince = 0;
+        }
+        if (Date.now() >= end) return { match: null, options: users.length ? users : seen };
+        await sleep(80);
+      }
+    }
+
+    async function waitForRequesterValue(wanted, matchedText, timeout) {
+      var end = Date.now() + timeout;
+      while (true) {
+        ensureCurrent();
+        var control = findRequesterControl();
+        if (requesterMatches(control, wanted)) return true;
+        var display = lookupDisplay(control);
+        if (matchedText && display && display === matchedText) return true;
+        if (Date.now() >= end) return false;
+        await sleep(70);
+      }
+    }
+
     function pressKey(el, key, code, keyCode) {
       try {
         el.dispatchEvent(new KeyboardEvent('keydown', { key: key, code: code || key, keyCode: keyCode || 0, which: keyCode || 0, bubbles: true, cancelable: true }));
@@ -981,7 +1134,7 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       else el.value = value;
     }
 
-    function typeMerchantQuery(input, wanted) {
+    function typeLookupQuery(input, wanted) {
       try { input.focus({ preventScroll: true }); } catch (err) { /* abaikan */ }
       // Kosongkan dulu, lalu isi nilainya, agar komponen pencarian menganggapnya perubahan baru.
       setControlValue(input, '');
@@ -991,9 +1144,9 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     }
 
-    async function closeMerchantMenu(control) {
+    async function closeLookupMenu(control, config) {
       if (!visibleMenus().length) return;
-      var current = findMerchantControl() || control;
+      var current = findLookupControl(config) || control;
       var input = current && current.input;
       if (input) {
         try { input.focus({ preventScroll: true }); } catch (err) { /* abaikan */ }
@@ -1001,7 +1154,7 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         await sleep(160);
       }
       if (!visibleMenus().length) return;
-      current = findMerchantControl() || control;
+      current = findLookupControl(config) || control;
       if (current && current.trigger) {
         try { current.trigger.click(); } catch (err) { /* abaikan */ }
         await sleep(160);
@@ -1017,13 +1170,17 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       }
     }
 
+    function closeMerchantMenu(control) {
+      return closeLookupMenu(control, MERCHANT);
+    }
+
     async function fillMerchant(key, label, wanted) {
       ensureCurrent();
       setRow(key, label, 'pending', 'Mencari di lookup…');
       await sleep(35);
       ensureCurrent();
 
-      var control = await waitForMerchantControl(FIELD_WAIT_MS);
+      var control = await waitForLookupControl(MERCHANT, FIELD_WAIT_MS);
       if (!control) {
         setRow(key, label, 'fail', 'Field tidak ditemukan di form.');
         return 'failed';
@@ -1047,7 +1204,7 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       var seen = [];
 
       // Percobaan 1: fokus + ketik langsung ke input lookup.
-      typeMerchantQuery(control.input, wanted);
+      typeLookupQuery(control.input, wanted);
       var first = await waitForMerchantOption(wanted, timeout);
       match = first.match;
       if (first.options.length) seen = first.options;
@@ -1069,7 +1226,7 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         }
         control = findMerchantControl() || control;
         if (control.input) {
-          typeMerchantQuery(control.input, wanted);
+          typeLookupQuery(control.input, wanted);
           var second = await waitForMerchantOption(wanted, timeout);
           match = second.match;
           if (second.options.length) seen = second.options;
@@ -1082,7 +1239,7 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         await closeMerchantMenu(control);
         control = findMerchantControl() || control;
         if (control.input) {
-          typeMerchantQuery(control.input, wanted);
+          typeLookupQuery(control.input, wanted);
           pressKey(control.input, 'ArrowDown', 'ArrowDown', 40);
           var third = await waitForMerchantOption(wanted, timeout);
           match = third.match;
@@ -1121,6 +1278,117 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         setRow(key, label, 'fail', 'Nama Merchant "' + shorten(wanted, 48) + '" tidak ditemukan. Hasil yang terlihat: ' + listed + more + '.');
       } else {
         setRow(key, label, 'fail', 'Nama Merchant "' + shorten(wanted, 48) + '" tidak ditemukan di hasil pencarian Zendesk.');
+      }
+      return 'failed';
+    }
+
+    async function fillRequester(key, label, wanted) {
+      ensureCurrent();
+      setRow(key, label, 'pending', 'Mencari user di lookup…');
+      await sleep(35);
+      ensureCurrent();
+
+      var control = await waitForLookupControl(REQUESTER, FIELD_WAIT_MS);
+      if (!control) {
+        setRow(key, label, 'fail', 'Field tidak ditemukan di form.');
+        return 'failed';
+      }
+      if (requesterMatches(control, wanted)) {
+        setRow(key, label, 'ok', 'Sudah sesuai.');
+        return 'same';
+      }
+      var before = requesterDisplay(control);
+      if (before) {
+        setRow(key, label, 'warn', 'Sudah berisi nilai lain: "' + shorten(before, 48) + '" — tidak ditimpa.');
+        return 'conflict';
+      }
+      if (!control.input) {
+        setRow(key, label, 'fail', 'Input pencarian Requester tidak ditemukan.');
+        return 'failed';
+      }
+
+      var timeout = Number(REQUESTER.searchTimeoutMs) > 0 ? Number(REQUESTER.searchTimeoutMs) : 1800;
+      var match = null;
+      var seen = [];
+
+      // Percobaan 1: fokus + ketik langsung ke input lookup.
+      typeLookupQuery(control.input, wanted);
+      var first = await waitForRequesterOption(wanted, timeout);
+      match = first.match;
+      if (first.options.length) seen = first.options;
+
+      // Percobaan 2: buka lewat trigger, lalu ketik ulang.
+      if (!match) {
+        ensureCurrent();
+        await closeLookupMenu(control, REQUESTER);
+        control = findRequesterControl() || control;
+        if (control.trigger) {
+          var beforeMenus = visibleMenus();
+          try { control.trigger.click(); } catch (err) { /* abaikan */ }
+          await sleep(140);
+          var opened = visibleMenus().some(function (menu) { return beforeMenus.indexOf(menu) === -1; });
+          if (!opened) {
+            mousePress(control.trigger);
+            await sleep(140);
+          }
+        }
+        control = findRequesterControl() || control;
+        if (control.input) {
+          typeLookupQuery(control.input, wanted);
+          var second = await waitForRequesterOption(wanted, timeout);
+          match = second.match;
+          if (second.options.length) seen = second.options;
+        }
+      }
+
+      // Percobaan 3: ketik lalu picu ArrowDown untuk membuka daftar hasil.
+      if (!match) {
+        ensureCurrent();
+        await closeLookupMenu(control, REQUESTER);
+        control = findRequesterControl() || control;
+        if (control.input) {
+          typeLookupQuery(control.input, wanted);
+          pressKey(control.input, 'ArrowDown', 'ArrowDown', 40);
+          var third = await waitForRequesterOption(wanted, timeout);
+          match = third.match;
+          if (third.options.length) seen = third.options;
+        }
+      }
+
+      if (match) {
+        var matchedText = readText(match);
+        var matchedPrimary = optionPrimaryText(match);
+        try { match.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (err) { /* abaikan */ }
+        try { match.click(); } catch (err) { /* abaikan */ }
+        var selected = await waitForRequesterValue(wanted, matchedText, 900);
+        if (!selected) {
+          ensureCurrent();
+          var still = optionsIn(visibleMenus()).find(function (option) {
+            return readText(option) === matchedText || optionPrimaryText(option) === matchedPrimary;
+          });
+          if (still) {
+            mousePress(still);
+            selected = await waitForRequesterValue(wanted, matchedText, 800);
+          }
+        }
+        if (selected) {
+          var shown = requesterDisplay(findRequesterControl() || control);
+          setRow(key, label, 'ok', shown && shown !== wanted ? 'Dipilih: "' + shorten(shown, 48) + '".' : 'Dipilih.');
+          return 'ok';
+        }
+        await closeLookupMenu(findRequesterControl() || control, REQUESTER);
+        var after = requesterDisplay(findRequesterControl() || control);
+        setRow(key, label, 'fail', 'Nilai tidak berubah setelah dipilih (masih "' + shorten(after || '-', 48) + '").');
+        return 'failed';
+      }
+
+      await closeLookupMenu(findRequesterControl() || control, REQUESTER);
+      if (seen.length) {
+        var listed = seen.slice(0, 3).map(function (option) { return '"' + shorten(optionPrimaryText(option), 32) + '"'; }).join(', ');
+        var more = seen.length > 3 ? ', dll.' : '';
+        setRow(key, label, 'fail', 'Requester "' + shorten(wanted, 48) + '" tidak ditemukan. Hasil yang terlihat: ' + listed + more + '.');
+      } else {
+        setRow(key, label, 'fail', 'Requester "' + shorten(wanted, 48) + '" tidak ditemukan di hasil pencarian Zendesk.');
       }
       return 'failed';
     }
@@ -1505,9 +1773,14 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
       }
       var fields = parsed.fields;
       var legacyPayload = fields.schemaVersion === LEGACY_SCHEMA_VERSION;
-      setRow('payload', 'Payload', 'ok', legacyPayload
-        ? 'Valid · schemaVersion 2 (lama) — Nama Merchant dilewati.'
-        : 'Valid · schemaVersion ' + SCHEMA_VERSION + '.');
+      var legacyV3Payload = fields.schemaVersion === LEGACY_SCHEMA_V3;
+      var payloadNote = 'Valid · schemaVersion ' + SCHEMA_VERSION + '.';
+      if (legacyPayload) {
+        payloadNote = 'Valid · schemaVersion 2 (lama) — Nama Merchant dan Requester dilewati.';
+      } else if (legacyV3Payload) {
+        payloadNote = 'Valid · schemaVersion 3 (lama) — Requester diturunkan dari Nama Merchant.';
+      }
+      setRow('payload', 'Payload', 'ok', payloadNote);
       await sleep(60);
       ensureCurrent();
 
@@ -1562,6 +1835,12 @@ export const ticketPrepBookmarklet = async function ticketPrepBookmarklet() {
         await fillMerchant('merchant', 'Nama Merchant', fields.merchant);
       } else {
         setRow('merchant', 'Nama Merchant', 'skip', 'Tidak diisi (payload versi lama).');
+      }
+
+      if (fields.requester) {
+        await fillRequester('requester', 'Requester', fields.requester);
+      } else {
+        setRow('requester', 'Requester', 'skip', 'Tidak diisi (payload versi lama).');
       }
 
       await setFaux('caseOrigin', 'Case Origin', fields.caseOrigin, { openTimeout: 1800 });

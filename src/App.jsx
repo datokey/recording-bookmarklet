@@ -19,12 +19,43 @@ import {
   createCase,
   updateCase,
   setRecordingStatus,
+  markCaseCopied,
   softDeleteCase,
 } from './lib/caseService';
 import { fetchStatistics } from './lib/statisticsService';
+import { resolveCaseIdentifier } from './lib/payloadValidator';
 
 const THEME_KEY = 'ticket-prep-theme';
 const THEME_ORDER = ['light', 'dark', 'system'];
+const LAST_COPIED_KEY_PREFIX = 'ticket-prep:last-copied-case:';
+
+function lastCopiedStorageKey(userId) {
+  return `${LAST_COPIED_KEY_PREFIX}${userId}`;
+}
+
+function readCachedLastCopied(userId) {
+  if (!userId) return null;
+  try {
+    const raw = localStorage.getItem(lastCopiedStorageKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.caseId !== 'string' || !parsed.caseId) return null;
+    if (typeof parsed.copiedAt !== 'string' || !parsed.copiedAt) return null;
+    return { caseId: parsed.caseId, copiedAt: parsed.copiedAt };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedLastCopied(userId, value) {
+  if (!userId) return;
+  try {
+    if (!value) localStorage.removeItem(lastCopiedStorageKey(userId));
+    else localStorage.setItem(lastCopiedStorageKey(userId), JSON.stringify(value));
+  } catch {
+    /* ignore storage restrictions */
+  }
+}
 
 const INITIAL_FILTERS = {
   search: '',
@@ -115,6 +146,7 @@ export default function App() {
   const [casesError, setCasesError] = useState('');
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [casesRefreshTick, setCasesRefreshTick] = useState(0);
+  const [lastCopied, setLastCopied] = useState(null);
 
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -223,12 +255,18 @@ export default function App() {
     setTotal(0);
     setCasesError('');
     setCasesLoading(false);
+    setLastCopied(null);
     setStats(null);
     setStatsError('');
     setStatsLoading(false);
     setEditingCase(null);
     setDeletingCase(null);
   }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    setLastCopied(readCachedLastCopied(auth.user?.id));
+  }, [authenticated, auth.user?.id]);
 
   /* ---------- Statistics ---------- */
 
@@ -282,6 +320,11 @@ export default function App() {
       const res = await listCases(filters);
       setCases(res.items);
       setTotal(res.total);
+      if (res && Object.prototype.hasOwnProperty.call(res, 'lastCopied')) {
+        const nextLastCopied = res.lastCopied || null;
+        setLastCopied(nextLastCopied);
+        writeCachedLastCopied(auth.user?.id, nextLastCopied);
+      }
     } catch (err) {
       setCases([]);
       setTotal(0);
@@ -289,7 +332,7 @@ export default function App() {
     } finally {
       setCasesLoading(false);
     }
-  }, [authenticated, filters]);
+  }, [authenticated, auth.user?.id, filters]);
 
   // Debounced load saat filter berubah atau tombol refresh ditekan.
   useEffect(() => {
@@ -322,24 +365,38 @@ export default function App() {
 
   /* ---------- Save from Case Recorder ---------- */
 
-  async function handleSaveCase(payload) {
+  async function handleSaveCase(payload, recordingStatus = 'pending', copied = false) {
     if (!authenticated) {
       showToast('Silakan masuk terlebih dahulu untuk menyimpan case.', 'error');
       navigate('/login', { state: { from: '/' } });
-      return;
+      return null;
     }
+    const isRecorded = recordingStatus === 'recorded';
     setSavingCase(true);
     try {
-      const created = await createCase(payload, '');
-      showToast(
-        `Case tersimpan: ${created.privy_id} (${created.merchant_name}). Status: pending.`,
-        'success'
-      );
-      setStats((current) => (
-        current ? { ...current, pendingTotal: current.pendingTotal + 1 } : current
-      ));
+      const created = await createCase(payload, '', recordingStatus, copied === true);
+      if (copied === true) {
+        const entry = {
+          caseId: created.id,
+          copiedAt: created.last_copied_at || new Date().toISOString(),
+        };
+        setLastCopied(entry);
+        writeCachedLastCopied(auth.user?.id, entry);
+      }
+      let message;
+      if (isRecorded) {
+        message = copied
+          ? `Payload tersalin. Case tersimpan: ${resolveCaseIdentifier(created)} (${created.merchant_name}). Status: RECORDED.`
+          : `Case tersimpan: ${resolveCaseIdentifier(created)} (${created.merchant_name}). Status: RECORDED. Payload belum tersalin; salin manual lewat dialog.`;
+      } else {
+        message = `Case tersimpan: ${resolveCaseIdentifier(created)} (${created.merchant_name}). Status: pending.`;
+      }
+      showToast(message, 'success');
+      await loadStatistics();
+      return created;
     } catch (err) {
       showToast(err?.message || 'Gagal menyimpan case.', 'error');
+      return null;
     } finally {
       setSavingCase(false);
     }
@@ -349,11 +406,34 @@ export default function App() {
 
   async function handleCopyCase(item) {
     const jsonText = JSON.stringify(item.payload, null, 2);
-    const ok = await copyText(jsonText, `Salin payload JSON untuk ${item.privy_id}:`);
-    if (ok) {
+    const ok = await copyText(jsonText, `Salin payload JSON untuk ${resolveCaseIdentifier(item)}:`);
+    if (!ok) return;
+
+    const entry = { caseId: item.id, copiedAt: new Date().toISOString() };
+    setLastCopied(entry);
+    writeCachedLastCopied(auth.user?.id, entry);
+
+    let marked = true;
+    try {
+      const updated = await markCaseCopied(item.id);
+      if (updated?.last_copied_at) {
+        const synced = { caseId: item.id, copiedAt: updated.last_copied_at };
+        setLastCopied(synced);
+        writeCachedLastCopied(auth.user?.id, synced);
+      }
+    } catch {
+      marked = false;
+    }
+
+    if (marked) {
       showToast(
-        `Payload tersalin untuk ${item.privy_id} (${item.merchant_name}). Status tidak diubah otomatis.`,
+        `Payload tersalin untuk ${resolveCaseIdentifier(item)} (${item.merchant_name}). Status tidak diubah otomatis.`,
         'success'
+      );
+    } else {
+      showToast(
+        `Payload tersalin untuk ${resolveCaseIdentifier(item)} (${item.merchant_name}), tetapi penanda terakhir disalin gagal disimpan ke database. Penanda sementara disimpan di perangkat ini.`,
+        'info'
       );
     }
   }
@@ -364,8 +444,8 @@ export default function App() {
       await setRecordingStatus(item.id, nextStatus);
       showToast(
         nextStatus === 'recorded'
-          ? `${item.privy_id} ditandai RECORDED.`
-          : `${item.privy_id} dikembalikan ke PENDING.`,
+          ? `${resolveCaseIdentifier(item)} ditandai RECORDED.`
+          : `${resolveCaseIdentifier(item)} dikembalikan ke PENDING.`,
         'success'
       );
       await Promise.all([loadCases(), loadStatistics()]);
@@ -432,6 +512,7 @@ export default function App() {
           path="/"
           element={(
             <RecorderView
+              authenticated={authenticated}
               onCopyText={copyText}
               onToast={showToast}
               onSaveCase={handleSaveCase}
@@ -477,6 +558,8 @@ export default function App() {
                 onToggleStatus={handleToggleStatus}
                 onEditCase={setEditingCase}
                 onDeleteCase={setDeletingCase}
+                lastCopiedCaseId={lastCopied?.caseId || ''}
+                lastCopiedAt={lastCopied?.copiedAt || ''}
               />
             </ProtectedRoute>
           )}

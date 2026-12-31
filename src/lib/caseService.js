@@ -13,10 +13,10 @@ export async function listCases(params = {}) {
   return apiFetch(`/api/cases${suffix ? `?${suffix}` : ''}`);
 }
 
-export async function createCase(payloadObj, caseDetails = '') {
+export async function createCase(payloadObj, caseDetails = '', recordingStatus = 'pending', copied = false) {
   return apiFetch('/api/cases', {
     method: 'POST',
-    body: { payload: payloadObj, caseDetails },
+    body: { payload: payloadObj, caseDetails, recordingStatus, copied: copied === true },
   });
 }
 
@@ -31,6 +31,12 @@ export async function setRecordingStatus(id, status) {
   return apiFetch(`/api/cases/${encodeURIComponent(id)}/status`, {
     method: 'PATCH',
     body: { status },
+  });
+}
+
+export async function markCaseCopied(id) {
+  return apiFetch(`/api/cases/${encodeURIComponent(id)}/copied`, {
+    method: 'PATCH',
   });
 }
 

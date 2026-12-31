@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { CASE_ORIGINS } from '../data/options.js';
 
-function BarChart({ series }) {
+function BarChart({ series, originLabel }) {
   if (!series || !series.length) return null;
   const max = Math.max(1, ...series.map((d) => d.count));
   const width = 760;
@@ -22,7 +23,7 @@ function BarChart({ series }) {
       className="stats-svg"
       viewBox={`0 0 ${width} ${height}`}
       role="img"
-      aria-label="Grafik tiket recorded harian (Asia/Jakarta)"
+      aria-label={`Grafik tiket recorded harian${originLabel ? ` — ${originLabel}` : ''} (Asia/Jakarta)`}
     >
       {Array.from({ length: gridSteps + 1 }, (_, g) => {
         const val = Math.round((max / gridSteps) * g);
@@ -52,7 +53,7 @@ function BarChart({ series }) {
               rx="4"
               className={`chart-bar${pt.count === 0 ? ' is-zero' : ''}`}
             >
-              <title>{`${pt.date} (${pt.label}): ${pt.count} tiket recorded`}</title>
+              <title>{`${pt.date} (${pt.label}): ${pt.count} tiket recorded${originLabel ? ` — ${originLabel}` : ''}`}</title>
             </rect>
             {showVal && (
               <text x={x + barW / 2} y={y - 5} textAnchor="middle" className="chart-value">
@@ -81,6 +82,13 @@ export default function StatisticsView({
   onGoSettings,
 }) {
   const [range, setRange] = useState('7');
+  const [origin, setOrigin] = useState('all');
+
+  const activeStats =
+    stats && origin !== 'all' && stats.byOrigin?.[origin]
+      ? stats.byOrigin[origin]
+      : stats;
+  const originLabel = origin === 'all' ? '' : origin;
 
   return (
     <section className="shell ws-view" aria-labelledby="stats-heading">
@@ -124,37 +132,114 @@ export default function StatisticsView({
         </div>
       ) : stats ? (
         <>
+          <div className="stats-origin-bar">
+            <span className="stats-filter-label">Case Origin</span>
+            <div className="range-toggle" role="group" aria-label="Filter case origin">
+              <button
+                className={`theme-btn${origin === 'all' ? ' is-active' : ''}`}
+                type="button"
+                aria-pressed={origin === 'all'}
+                onClick={() => setOrigin('all')}
+              >
+                Semua
+              </button>
+              {CASE_ORIGINS.map((name) => (
+                <button
+                  key={name}
+                  className={`theme-btn${origin === name ? ' is-active' : ''}`}
+                  type="button"
+                  aria-pressed={origin === name}
+                  onClick={() => setOrigin(name)}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="origin-grid">
+            {CASE_ORIGINS.map((name, idx) => {
+              const data = stats.byOrigin?.[name];
+              if (!data) return null;
+              const active = origin === name;
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  className={`card origin-card${active ? ' is-active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => setOrigin(active ? 'all' : name)}
+                >
+                  <span className="origin-card-head">
+                    <span className="origin-name">
+                      <span
+                        className={`origin-dot origin-dot--${idx === 0 ? 'care' : 'merchant'}`}
+                        aria-hidden="true"
+                      />
+                      {name}
+                    </span>
+                    <span className="origin-total">
+                      <strong>{data.recordedTotal}</strong> recorded
+                    </span>
+                  </span>
+                  <span className="origin-metrics">
+                    <span className="origin-metric">
+                      <span className="origin-metric-label">Hari Ini</span>
+                      <span className="origin-metric-value">{data.today}</span>
+                    </span>
+                    <span className="origin-metric">
+                      <span className="origin-metric-label">Minggu Ini</span>
+                      <span className="origin-metric-value">{data.thisWeek}</span>
+                    </span>
+                    <span className="origin-metric">
+                      <span className="origin-metric-label">Bulan Ini</span>
+                      <span className="origin-metric-value">{data.thisMonth}</span>
+                    </span>
+                    <span className="origin-metric">
+                      <span className="origin-metric-label">Pending</span>
+                      <span className="origin-metric-value origin-metric-value--pending">
+                        {data.pendingTotal}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <div className="stats-grid">
             <div className="card stat-card">
               <span className="stat-label">Recorded Hari Ini</span>
-              <span className="stat-value">{stats.today}</span>
+              <span className="stat-value">{activeStats.today}</span>
             </div>
             <div className="card stat-card">
               <span className="stat-label">Recorded Kemarin</span>
-              <span className="stat-value">{stats.yesterday}</span>
+              <span className="stat-value">{activeStats.yesterday}</span>
             </div>
             <div className="card stat-card">
               <span className="stat-label">Minggu Ini</span>
-              <span className="stat-value">{stats.thisWeek}</span>
+              <span className="stat-value">{activeStats.thisWeek}</span>
             </div>
             <div className="card stat-card">
               <span className="stat-label">Bulan Ini</span>
-              <span className="stat-value">{stats.thisMonth}</span>
+              <span className="stat-value">{activeStats.thisMonth}</span>
             </div>
             <div className="card stat-card">
               <span className="stat-label">Total Pending</span>
-              <span className="stat-value stat-value--pending">{stats.pendingTotal}</span>
+              <span className="stat-value stat-value--pending">{activeStats.pendingTotal}</span>
             </div>
             <div className="card stat-card">
               <span className="stat-label">Total Recorded</span>
-              <span className="stat-value stat-value--recorded">{stats.recordedTotal}</span>
+              <span className="stat-value stat-value--recorded">{activeStats.recordedTotal}</span>
             </div>
           </div>
 
           <div className="card chart-card">
             <div className="chart-head">
               <div>
-                <h2 className="card-title">Aktivitas Recorded Harian</h2>
+                <h2 className="card-title">
+                  Aktivitas Recorded Harian{originLabel ? ` — ${originLabel}` : ''}
+                </h2>
                 <p className="card-desc">
                   Dihitung dari tanggal case ditandai <strong>RECORDED</strong> (<code>recorded_at</code>), bukan <code>created_at</code>.
                 </p>
@@ -178,7 +263,10 @@ export default function StatisticsView({
                 </button>
               </div>
             </div>
-            <BarChart series={range === '30' ? stats.last30Days : stats.last7Days} />
+            <BarChart
+              series={range === '30' ? activeStats.last30Days : activeStats.last7Days}
+              originLabel={originLabel}
+            />
           </div>
         </>
       ) : null}

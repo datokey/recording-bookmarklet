@@ -220,3 +220,44 @@ revoke all on public.auth_sessions from authenticated;
 
 -- Muat ulang schema cache PostgREST agar tabel langsung terdeteksi API.
 notify pgrst, 'reload schema';
+
+
+-- ============================================================
+-- Source: supabase/migrations/20270101000001_backfill_case_privy_id.sql
+-- ============================================================
+-- Ticket Prep: Backfill privy_id untuk case lama yang masih berisi '-'.
+-- Urutan prioritas: NIK/Passport/Ref, PrivyID, Email, Nomor HP.
+
+update public.cases
+set privy_id = coalesce(
+  nullif(nullif(btrim(payload->'fields'->>'nik'), ''), '-'),
+  nullif(nullif(btrim(payload->'fields'->>'privyId'), ''), '-'),
+  nullif(nullif(btrim(payload->'fields'->>'email'), ''), '-'),
+  nullif(nullif(btrim(payload->'fields'->>'phone'), ''), '-'),
+  '-'
+)
+where btrim(privy_id) in ('', '-')
+  and coalesce(
+    nullif(nullif(btrim(payload->'fields'->>'nik'), ''), '-'),
+    nullif(nullif(btrim(payload->'fields'->>'privyId'), ''), '-'),
+    nullif(nullif(btrim(payload->'fields'->>'email'), ''), '-'),
+    nullif(nullif(btrim(payload->'fields'->>'phone'), ''), '-')
+  ) is not null;
+
+
+-- ============================================================
+-- Source: supabase/migrations/20270101000002_case_last_copied.sql
+-- ============================================================
+-- Ticket Prep: Simpan waktu terakhir payload case disalin untuk penanda "Terakhir disalin".
+-- Case terakhir tercopy = baris aktif milik user dengan last_copied_at paling baru.
+
+alter table public.cases
+  add column if not exists last_copied_at timestamptz null;
+
+comment on column public.cases.last_copied_at is 'Timestamp terakhir payload case disalin. Case terakhir tercopy = baris aktif milik user dengan nilai paling baru.';
+
+create index if not exists idx_cases_owner_active_last_copied
+  on public.cases (user_id, last_copied_at desc)
+  where deleted_at is null and last_copied_at is not null;
+
+notify pgrst, 'reload schema';

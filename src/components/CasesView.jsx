@@ -1,5 +1,5 @@
-import { Check, RefreshCw } from 'lucide-react';
-import { formatJakartaDateTime } from '../lib/payloadValidator';
+import { Check, ClipboardCheck, RefreshCw } from 'lucide-react';
+import { formatJakartaDateTime, resolveCaseIdentifier } from '../lib/payloadValidator';
 
 export default function CasesView({
   configured,
@@ -16,6 +16,8 @@ export default function CasesView({
   onToggleStatus,
   onEditCase,
   onDeleteCase,
+  lastCopiedCaseId,
+  lastCopiedAt,
 }) {
   const totalPages = Math.max(1, Math.ceil(total / filters.pageSize));
 
@@ -126,19 +128,28 @@ export default function CasesView({
           <div className="cases-grid">
             {cases.map((c) => {
               const isRecorded = c.recording_status === 'recorded';
+              const isLastCopied = !!lastCopiedCaseId && c.id === lastCopiedCaseId;
               return (
-                <article key={c.id} className="card case-card">
+                <article key={c.id} className={`card case-card${isLastCopied ? ' is-last-copied' : ''}`}>
                   <div className="case-card-top">
                     <div className="case-id-group">
-                      <span className="case-privy">{c.privy_id}</span>
+                      <span className="case-privy">{resolveCaseIdentifier(c)}</span>
                       <span className="case-merchant">{c.merchant_name}</span>
                     </div>
-                    <span className={`status-pill status-pill--${isRecorded ? 'recorded' : 'pending'}`}>
-                      <span className="status-pill-dot" aria-hidden="true">
-                        {isRecorded ? <Check size={11} strokeWidth={3} /> : '•'}
+                    <div className="case-card-badges">
+                      {isLastCopied && (
+                        <span className="copied-badge">
+                          <ClipboardCheck size={11} strokeWidth={2.2} aria-hidden="true" />
+                          Terakhir disalin
+                        </span>
+                      )}
+                      <span className={`status-pill status-pill--${isRecorded ? 'recorded' : 'pending'}`}>
+                        <span className="status-pill-dot" aria-hidden="true">
+                          {isRecorded ? <Check size={11} strokeWidth={3} /> : '•'}
+                        </span>
+                        {isRecorded ? 'RECORDED' : 'PENDING'}
                       </span>
-                      {isRecorded ? 'RECORDED' : 'PENDING'}
-                    </span>
+                    </div>
                   </div>
                   <h3 className="case-title">{c.case_title}</h3>
                   {c.case_details && <p className="case-details">{c.case_details}</p>}
@@ -148,10 +159,15 @@ export default function CasesView({
                     {isRecorded && c.recorded_at && (
                       <span><strong>Recorded:</strong> {formatJakartaDateTime(c.recorded_at)}</span>
                     )}
+                    {isLastCopied && lastCopiedAt && (
+                      <span className="case-copied-meta">
+                        <strong>Disalin:</strong> {formatJakartaDateTime(lastCopiedAt)}
+                      </span>
+                    )}
                   </div>
                   <div className="case-actions">
                     <button className="btn btn-primary btn-sm" type="button" onClick={() => onCopyCase(c)}>
-                      Copy Payload
+                      {isLastCopied ? 'Disalin' : 'Copy Payload'}
                     </button>
                     <button
                       className={`btn ${isRecorded ? 'btn-ghost' : 'btn-secondary'} btn-sm`}

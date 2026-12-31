@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { resolveCaseIdentifier } from '../lib/payloadValidator';
 
 export default function DeleteCaseDialog({ item, onClose, onConfirm }) {
   const dialogRef = useRef(null);
@@ -44,7 +45,7 @@ export default function DeleteCaseDialog({ item, onClose, onConfirm }) {
           Case berikut akan dihapus secara <em>soft delete</em> dari daftar aktif dan tidak lagi dihitung dalam statistik harian:
         </p>
         <p className="ws-delete-target">
-          {item ? `${item.privy_id} · ${item.merchant_name} — ${item.case_title}` : ''}
+          {item ? `${resolveCaseIdentifier(item)} · ${item.merchant_name} — ${item.case_title}` : ''}
         </p>
         <div className="dialog-actions">
           <button className="btn btn-ghost btn-sm" type="button" onClick={onClose}>
