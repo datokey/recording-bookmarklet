@@ -39,8 +39,7 @@ export default function Header({
             <Ticket size={20} strokeWidth={1.9} />
           </span>
           <span className="brand-copy">
-            <span className="brand-name">Ticket Prep</span>
-            <span className="brand-sub">Privy · Zendesk</span>
+            <span className="brand-name">Ticket Prep</span> 
           </span>
         </Link>
         <div className="header-meta">

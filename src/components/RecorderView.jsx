@@ -23,8 +23,8 @@ import MerchantCombobox from './MerchantCombobox';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const FIELD_ORDER = ['privyId', 'nik', 'phone', 'email', 'merchant', 'caseOrigin', 'detailCases'];
 const FIELD_LABELS = {
-  privyId: 'PrivyID',
   nik: 'NIK/Passport/Ref',
+  privyId: 'PrivyID',
   phone: 'Nomor HP',
   email: 'Email',
   merchant: 'Nama Merchant',
@@ -33,8 +33,8 @@ const FIELD_LABELS = {
 };
 
 const INITIAL_VALUES = {
-  privyId: '',
   nik: '',
+  privyId: '',
   phone: '',
   email: '',
   merchant: '',
@@ -45,8 +45,8 @@ const INITIAL_VALUES = {
 function validateValues(values) {
   const errs = {};
   const trimmed = {
-    privyId: values.privyId.trim(),
     nik: values.nik.trim(),
+    privyId: values.privyId.trim(),
     phone: values.phone.trim(),
     email: values.email.trim(),
     merchant: cleanText(values.merchant),
@@ -109,8 +109,8 @@ export default function RecorderView({
   const [copyBusy, setCopyBusy] = useState(false);
 
   const refs = {
-    privyId: useRef(null),
     nik: useRef(null),
+    privyId: useRef(null),
     phone: useRef(null),
     email: useRef(null),
     merchant: useRef(null),
@@ -313,12 +313,12 @@ export default function RecorderView({
     <main id="main" className="shell layout">
       <div className="main-column">
         <section className="intro" aria-labelledby="page-title">
-          <h1 id="page-title">Siapkan data tiket Zendesk</h1>
-          <p className="intro-text">
+          <h1 id="page-title">Recording</h1>
+          {/* <p className="intro-text">
             {authenticated
               ? 'Isi field rutin, salin payload JSON sekaligus simpan case sebagai RECORDED, lalu jalankan bookmarklet di tab New Ticket.'
               : 'Isi field rutin, salin payload JSON, lalu jalankan bookmarklet di tab New Ticket.'}
-          </p>
+          </p> */}
         </section>
 
         <form id="ticket-form" noValidate autoComplete="off" onSubmit={(e) => e.preventDefault()}>
@@ -326,8 +326,8 @@ export default function RecorderView({
             <section className="card form-card" aria-labelledby="customer-heading">
               <div className="card-head">
                 <div>
-                  <h2 className="card-title" id="customer-heading">Data pelanggan</h2>
-                  <p className="card-desc">Data pelanggan dan kategori tiket untuk form Zendesk.</p>
+                  <h2 className="card-title" id="customer-heading">Data User</h2>
+                  <p className="card-desc">Data User dan kategori tiket untuk form Zendesk.</p>
                 </div>
               </div>
 
@@ -364,7 +364,7 @@ export default function RecorderView({
                     className="input"
                     id="nik"
                     type="text"
-                    placeholder="16 digit NIK atau nomor paspor"
+                    placeholder="16 digit NIK, nomor paspor atau Ref"
                     autoComplete="off"
                     spellCheck={false}
                     value={values.nik}
@@ -421,7 +421,7 @@ export default function RecorderView({
                       markTouched('email');
                     }}
                   />
-                  <p className="field-hint" id="email-hint">Kosongkan jika email tidak tersedia.</p>
+                   
                   {showError('email') && <p className="field-error" id="email-error">{showError('email')}</p>}
                 </div>
 
@@ -430,7 +430,7 @@ export default function RecorderView({
                     <label className="field-label" htmlFor="merchant">
                       Nama Merchant <span className="required" aria-hidden="true">*</span>
                     </label>
-                    <span className="lookup-tag">Lookup Zendesk</span>
+                   
                   </div>
                   <MerchantCombobox
                     inputRef={refs.merchant}
@@ -441,7 +441,7 @@ export default function RecorderView({
                     invalid={!!showError('merchant')}
                   />
                   <p className="field-hint" id="merchant-hint">
-                    Ketik untuk mencari dari {MERCHANT_COUNT.toLocaleString('id-ID')} nama merchant Zendesk. Nama harus sama persis dengan lookup Zendesk; teks bebas tetap bisa dipakai.
+                     
                     {trimmed.merchant && trimmed.merchant !== '-' ? ` Requester otomatis: ${buildRequesterName(trimmed.merchant)}.` : ''}
                   </p>
                   {showError('merchant') && <p className="field-error" id="merchant-error">{showError('merchant')}</p>}
@@ -488,9 +488,7 @@ export default function RecorderView({
                     error={showError('detailCases')}
                     invalid={!!showError('detailCases')}
                   />
-                  <p className="field-hint" id="detail-help">
-                    Ketik untuk mencari dari 170 pilihan. Zendesk akan mengisi Jenis Kasus, Jenis Log, dan Department setelahnya.
-                  </p>
+                 
                   {showError('detailCases') && (
                     <p className="field-error" id="detailCases-error">{showError('detailCases')}</p>
                   )}
@@ -501,9 +499,9 @@ export default function RecorderView({
             <div className="form-footer">
               <button className="btn btn-ghost btn-sm" type="button" onClick={handleReset}>
                 <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
-                Bersihkan formulir
+                Bersihkan form
               </button>
-              <span className="form-footer-note">Data formulir tidak disimpan otomatis setelah halaman ditutup.</span>
+              <span className="form-footer-note">* Data form tidak disimpan otomatis setelah halaman ditutup.</span>
             </div>
           </div>
         </form>
@@ -526,7 +524,7 @@ export default function RecorderView({
               )}
             </li>
             <li className="flow-step"><span className="flow-num" aria-hidden="true">2</span><span>Buka <strong>New Ticket</strong> dengan form <strong>General Ticket Form</strong>.</span></li>
-            <li className="flow-step"><span className="flow-num" aria-hidden="true">3</span><span>Klik bookmarklet <strong>Isi Tiket Zendesk</strong> di bilah bookmark.</span></li>
+            <li className="flow-step"><span className="flow-num" aria-hidden="true">3</span><span>Klik bookmarklet <strong>Isi Tiket Zendesk</strong> di tab bookmark.</span></li>
             <li className="flow-step"><span className="flow-num" aria-hidden="true">4</span><span>Periksa hasilnya, lengkapi field manual, lalu <strong>Submit manual</strong>.</span></li>
           </ol>
 
@@ -573,7 +571,7 @@ export default function RecorderView({
             Kosongkan clipboard
           </button>
 
-          <p className="side-note">Bookmarklet tidak pernah menekan <strong>Submit</strong> atau menyimpan tiket.</p>
+          {/* <p className="side-note">Bookmarklet tidak pernah menekan <strong>Submit</strong> atau menyimpan tiket.</p> */}
         </section>
 
         <section className="card side-card bookmarklet-card" aria-labelledby="bm-heading">
@@ -603,7 +601,7 @@ export default function RecorderView({
           </a>
 
           <p className="bookmarklet-desc" id="bookmarklet-desc">
-            Seret tombol di atas ke <strong>bilah bookmark Chrome</strong>. Saat berada di tab New Ticket, klik bookmark tersebut untuk membaca payload dari clipboard dan mengisi form.
+            Seret tombol di atas ke <strong>tab bookmark Chrome</strong>. Saat berada di tab New Ticket, klik bookmark tersebut untuk membaca payload dari clipboard dan mengisi form.
           </p>
 
           <p className="bookmarklet-warning">
