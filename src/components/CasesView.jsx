@@ -27,7 +27,7 @@ export default function CasesView({
         <div>
           <h1 className="ws-title" id="cases-heading">Case Management</h1>
           <p className="ws-desc">
-            Kelola PrivyID tersimpan, status recording Zendesk, edit, atau hapus case. Copy Payload tidak mengubah status otomatis.
+           Kelola PrivyID tersimpan, status recording Zendesk, edit, atau hapus case.
           </p>
         </div>
         <div className="ws-head-actions">
@@ -72,8 +72,18 @@ export default function CasesView({
             type="date"
             aria-label="Filter tanggal dibuat (Asia/Jakarta)"
             value={filters.date}
+            disabled={filters.showAllDates}
             onChange={(e) => onFilterChange({ date: e.target.value, page: 1 })}
           />
+          <label className="ws-check" htmlFor="cases-show-all">
+            <input
+              id="cases-show-all"
+              type="checkbox"
+              checked={!!filters.showAllDates}
+              onChange={(e) => onFilterChange({ showAllDates: e.target.checked, page: 1 })}
+            />
+            <span>Semua record</span>
+          </label>
           <label className="sr-only" htmlFor="cases-sort">Urutkan</label>
           <select
             className="input select"

@@ -23,7 +23,7 @@ import {
   softDeleteCase,
 } from './lib/caseService';
 import { fetchStatistics } from './lib/statisticsService';
-import { resolveCaseIdentifier } from './lib/payloadValidator';
+import { getJakartaDateKey, resolveCaseIdentifier } from './lib/payloadValidator';
 
 const THEME_KEY = 'ticket-prep-theme';
 const THEME_ORDER = ['light', 'dark', 'system'];
@@ -57,14 +57,17 @@ function writeCachedLastCopied(userId, value) {
   }
 }
 
-const INITIAL_FILTERS = {
-  search: '',
-  status: 'all',
-  date: '',
-  sort: 'newest',
-  page: 1,
-  pageSize: 12,
-};
+function createInitialFilters() {
+  return {
+    search: '',
+    status: 'all',
+    date: getJakartaDateKey(new Date()),
+    showAllDates: false,
+    sort: 'newest',
+    page: 1,
+    pageSize: 12,
+  };
+}
 
 function readThemePreference() {
   try {
@@ -144,7 +147,7 @@ export default function App() {
   const [total, setTotal] = useState(0);
   const [casesLoading, setCasesLoading] = useState(false);
   const [casesError, setCasesError] = useState('');
-  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [filters, setFilters] = useState(createInitialFilters);
   const [casesRefreshTick, setCasesRefreshTick] = useState(0);
   const [lastCopied, setLastCopied] = useState(null);
 
@@ -317,7 +320,10 @@ export default function App() {
     setCasesLoading(true);
     setCasesError('');
     try {
-      const res = await listCases(filters);
+      const res = await listCases({
+        ...filters,
+        date: filters.showAllDates ? '' : filters.date,
+      });
       setCases(res.items);
       setTotal(res.total);
       if (res && Object.prototype.hasOwnProperty.call(res, 'lastCopied')) {
@@ -348,7 +354,16 @@ export default function App() {
   }, [pathname, filters, casesRefreshTick, authenticated, loadCases]);
 
   function handleFilterChange(patch) {
-    setFilters((prev) => ({ ...prev, ...patch }));
+    setFilters((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.date === '') {
+        next.showAllDates = true;
+      }
+      if (!next.showAllDates && !next.date) {
+        next.date = getJakartaDateKey(new Date());
+      }
+      return next;
+    });
   }
 
   function handleRefreshCases() {

@@ -1635,6 +1635,26 @@ body {
   min-width: 136px;
 }
 
+.ws-filters .input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ws-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ws-check input {
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
 .ws-empty {
   padding: 36px 20px;
   text-align: center;
