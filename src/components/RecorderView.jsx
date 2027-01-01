@@ -21,7 +21,7 @@ import DetailCombobox, { canonicalDetailFor } from './DetailCombobox';
 import MerchantCombobox from './MerchantCombobox';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const FIELD_ORDER = ['privyId', 'nik', 'phone', 'email', 'merchant', 'caseOrigin', 'detailCases'];
+const FIELD_ORDER = ['privyId', 'nik', 'phone', 'email', 'detailCases', 'caseOrigin', 'merchant'];
 const FIELD_LABELS = {
   nik: 'NIK/Passport/Ref',
   privyId: 'PrivyID',
@@ -117,6 +117,7 @@ export default function RecorderView({
     caseOrigin: useRef(null),
     detailCases: useRef(null),
   };
+  const primaryActionRef = useRef(null);
 
   const bookmarkletHref = useMemo(() => {
     const source = `void (${ticketPrepBookmarklet.toString()})();`;
@@ -145,6 +146,18 @@ export default function RecorderView({
 
   function showError(name) {
     return errors[name] && (touched.has(name) || submitted) ? errors[name] : '';
+  }
+
+  function focusField(name) {
+    refs[name]?.current?.focus();
+  }
+
+  function handleIdentityPaste(event) {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (!pasted.trim()) return;
+    // Tunggu paste diterapkan ke input sebelum memindahkan fokus, supaya
+    // perpindahan fokus tidak membatalkan proses paste.
+    window.requestAnimationFrame(() => focusField('detailCases'));
   }
 
   function focusFirstInvalid() {
@@ -347,6 +360,7 @@ export default function RecorderView({
                     spellCheck={false}
                     value={values.privyId}
                     onChange={(e) => setValues((v) => ({ ...v, privyId: e.target.value }))}
+                    onPaste={handleIdentityPaste}
                     onBlur={() => {
                       setValues((v) => ({ ...v, privyId: v.privyId.trim() }));
                       markTouched('privyId');
@@ -369,6 +383,7 @@ export default function RecorderView({
                     spellCheck={false}
                     value={values.nik}
                     onChange={(e) => setValues((v) => ({ ...v, nik: e.target.value }))}
+                    onPaste={handleIdentityPaste}
                     onBlur={() => {
                       setValues((v) => ({ ...v, nik: v.nik.trim() }));
                       markTouched('nik');
@@ -391,6 +406,7 @@ export default function RecorderView({
                     autoComplete="off"
                     value={values.phone}
                     onChange={(e) => setValues((v) => ({ ...v, phone: e.target.value }))}
+                    onPaste={handleIdentityPaste}
                     onBlur={() => {
                       setValues((v) => ({ ...v, phone: v.phone.trim() }));
                       markTouched('phone');
@@ -416,6 +432,7 @@ export default function RecorderView({
                     spellCheck={false}
                     value={values.email}
                     onChange={(e) => setValues((v) => ({ ...v, email: e.target.value }))}
+                    onPaste={handleIdentityPaste}
                     onBlur={() => {
                       setValues((v) => ({ ...v, email: v.email.trim() }));
                       markTouched('email');
@@ -425,26 +442,23 @@ export default function RecorderView({
                   {showError('email') && <p className="field-error" id="email-error">{showError('email')}</p>}
                 </div>
 
-                <div className="field field--full">
-                  <div className="label-row">
-                    <label className="field-label" htmlFor="merchant">
-                      Nama Merchant <span className="required" aria-hidden="true">*</span>
-                    </label>
-                   
-                  </div>
-                  <MerchantCombobox
-                    inputRef={refs.merchant}
-                    value={values.merchant}
-                    onChange={(next) => setValues((v) => ({ ...v, merchant: next }))}
-                    onBlurCommit={() => markTouched('merchant')}
-                    error={showError('merchant')}
-                    invalid={!!showError('merchant')}
+                <div className="field">
+                  <label className="field-label" htmlFor="detailCases">
+                    Detail Cases <span className="required" aria-hidden="true">*</span>
+                  </label>
+                  <DetailCombobox
+                    inputRef={refs.detailCases}
+                    value={values.detailCases}
+                    onChange={(next) => setValues((v) => ({ ...v, detailCases: next }))}
+                    onBlurCommit={() => markTouched('detailCases')}
+                    onSelect={() => focusField('caseOrigin')}
+                    error={showError('detailCases')}
+                    invalid={!!showError('detailCases')}
                   />
-                  <p className="field-hint" id="merchant-hint">
-                     
-                    {trimmed.merchant && trimmed.merchant !== '-' ? ` Requester otomatis: ${buildRequesterName(trimmed.merchant)}.` : ''}
-                  </p>
-                  {showError('merchant') && <p className="field-error" id="merchant-error">{showError('merchant')}</p>}
+                 
+                  {showError('detailCases') && (
+                    <p className="field-error" id="detailCases-error">{showError('detailCases')}</p>
+                  )}
                 </div>
 
                 <div className="field">
@@ -460,8 +474,10 @@ export default function RecorderView({
                       aria-invalid={!!showError('caseOrigin')}
                       value={values.caseOrigin}
                       onChange={(e) => {
-                        setValues((v) => ({ ...v, caseOrigin: e.target.value }));
+                        const next = e.target.value;
+                        setValues((v) => ({ ...v, caseOrigin: next }));
                         markTouched('caseOrigin');
+                        if (next) focusField('merchant');
                       }}
                     >
                       <option value="">Pilih Case Origin</option>
@@ -476,22 +492,27 @@ export default function RecorderView({
                   {showError('caseOrigin') && <p className="field-error" id="caseOrigin-error">{showError('caseOrigin')}</p>}
                 </div>
 
-                <div className="field">
-                  <label className="field-label" htmlFor="detailCases">
-                    Detail Cases <span className="required" aria-hidden="true">*</span>
-                  </label>
-                  <DetailCombobox
-                    inputRef={refs.detailCases}
-                    value={values.detailCases}
-                    onChange={(next) => setValues((v) => ({ ...v, detailCases: next }))}
-                    onBlurCommit={() => markTouched('detailCases')}
-                    error={showError('detailCases')}
-                    invalid={!!showError('detailCases')}
+                <div className="field field--full">
+                  <div className="label-row">
+                    <label className="field-label" htmlFor="merchant">
+                      Nama Merchant <span className="required" aria-hidden="true">*</span>
+                    </label>
+                   
+                  </div>
+                  <MerchantCombobox
+                    inputRef={refs.merchant}
+                    value={values.merchant}
+                    onChange={(next) => setValues((v) => ({ ...v, merchant: next }))}
+                    onBlurCommit={() => markTouched('merchant')}
+                    onSelect={() => primaryActionRef.current?.focus()}
+                    error={showError('merchant')}
+                    invalid={!!showError('merchant')}
                   />
-                 
-                  {showError('detailCases') && (
-                    <p className="field-error" id="detailCases-error">{showError('detailCases')}</p>
-                  )}
+                  <p className="field-hint" id="merchant-hint">
+                     
+                    {trimmed.merchant && trimmed.merchant !== '-' ? ` Requester otomatis: ${buildRequesterName(trimmed.merchant)}.` : ''}
+                  </p>
+                  {showError('merchant') && <p className="field-error" id="merchant-error">{showError('merchant')}</p>}
                 </div>
               </div>
             </section>
@@ -537,6 +558,7 @@ export default function RecorderView({
           </div>
 
           <button
+            ref={primaryActionRef}
             className="btn btn-primary btn-block"
             type="button"
             disabled={actionsBusy}

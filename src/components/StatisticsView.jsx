@@ -96,9 +96,6 @@ export default function StatisticsView({
         <div>
           <h1 className="ws-title" id="stats-heading">Statistics</h1>
           <p className="ws-desc">
-            {stats
-              ? `Zona waktu: ${stats.timezone} (berdasarkan recorded_at)`
-              : 'Zona waktu: Asia/Jakarta (berdasarkan recorded_at)'}
           </p>
         </div>
         <div className="ws-head-actions">

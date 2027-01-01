@@ -26,11 +26,13 @@ export default function MerchantCombobox({
   value,
   onChange,
   onBlurCommit,
+  onSelect,
   error,
   invalid,
 }) {
   const wrapperRef = useRef(null);
   const listRef = useRef(null);
+  const skipBlurCommitRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [lastSelected, setLastSelected] = useState(() => canonicalMerchantFor(value) || null);
@@ -88,6 +90,14 @@ export default function MerchantCombobox({
     onChange(option);
     closeMenu();
     onBlurCommit?.(option);
+    if (!onSelect) return;
+    // Fokus berpindah tepat setelah opsi dipilih. Blur yang menyertai
+    // perpindahan itu tidak boleh meng-commit nilai lama dari closure.
+    skipBlurCommitRef.current = true;
+    onSelect(option);
+    window.setTimeout(() => {
+      skipBlurCommitRef.current = false;
+    }, 0);
   }
 
   function commit() {
@@ -157,6 +167,7 @@ export default function MerchantCombobox({
       className={`combobox${open ? ' is-open' : ''}${invalid ? ' is-invalid' : ''}`}
       onBlur={(e) => {
         if (e.relatedTarget && wrapperRef.current?.contains(e.relatedTarget)) return;
+        if (skipBlurCommitRef.current) return;
         if (open) commit();
         else onBlurCommit?.(value);
       }}
