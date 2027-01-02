@@ -9,14 +9,14 @@ index.html                 Entry HTML Vite (memuat /src/main.jsx)
 src/main.jsx               Bootstrap React (BrowserRouter + AuthProvider)
 src/App.jsx                Orkestrasi state: routing, case, statistik, toast, tema
 src/auth/                  AuthProvider (status sesi) & route guard (Protected/PublicOnly)
-src/components/            Komponen UI (Header, RecorderView, CasesView, StatisticsView, SettingsView, LoginView, RegisterView, dll.)
+src/components/            Komponen UI (Header, RecorderView, CasesView, StatisticsView, SettingsView, LoginView, RegisterView, ForgotPasswordView, ResetPasswordView, dll.)
 src/lib/                   apiClient, payloadValidator, caseService, statisticsService
 src/data/                  Opsi Zendesk (Case Origin, Detail Cases, snapshot nama merchant) & sumber bookmarklet
 src/styles/app.css         Tampilan (token light/dark, komponen)
 src/index.css              Import Tailwind CSS + stylesheet aplikasi
 public/favicon.svg         Ikon
 api/[...path].js           Vercel Function untuk semua rute /api/*
-backend/                   Konfigurasi Supabase, sesi, middleware auth, service case/statistik
+backend/                   Konfigurasi Supabase, sesi, reset kata sandi, middleware auth, service case/statistik
 supabase/migrations/       Skema, RLS, trigger updated_at, tabel auth_sessions
 vercel.json                Rewrite SPA untuk deployment Vercel
 tests/                     Uji payload, statistik, dan helper backend
@@ -40,9 +40,17 @@ Integrasi Supabase dilakukan melalui API backend (`api/` + `backend/`). Konfigur
 | --- | --- |
 | `/` | Publik — Case Recorder dan bookmarklet dapat dipakai tanpa akun. Tanpa login tombol hanya menyalin payload; setelah login tombol menyalin sekaligus menyimpan case sebagai RECORDED. |
 | `/login`, `/register` | Publik; pengguna yang sudah login dialihkan ke `/`. |
+| `/forgot-password` | Publik; meminta tautan reset kata sandi melalui email. |
+| `/reset-password` | Publik; hanya dapat digunakan setelah membuka tautan reset yang valid dari email. |
+| `/change-password` | Wajib login; pengguna dengan kata sandi sementara wajib mengganti kata sandi di sini sebelum memakai aplikasi. |
 | `/cases`, `/statistics`, `/settings` | Wajib login; pengguna tanpa sesi dialihkan ke `/login`. |
+| `/admin/members` | Hanya superadmin; untuk mengelola akun anggota (daftar, tambah dengan kata sandi sementara atau tetap, buat ulang tautan, nonaktifkan). |
 
-Sesi login memakai cookie `HttpOnly` (`tp_session`) dan divalidasi di backend. Registrasi mendukung konfirmasi email Supabase (lihat `SUPABASE_SETUP.md`).
+Sesi login memakai cookie `HttpOnly` (`tp_session`) dan divalidasi di backend. Registrasi mendukung konfirmasi email Supabase dan tersedia alur lupa kata sandi. Template email kustom memproses token sepenuhnya di backend; template Reset Password bawaan Supabase juga didukung sebagai fallback melalui pertukaran refresh token di halaman root (lihat `SUPABASE_SETUP.md`).
+
+Role pengguna (`superadmin` atau `member`, default `member`), status aktif, dan kewajiban ganti kata sandi disimpan di tabel server-side `public.user_profiles` dan selalu diverifikasi di backend. Superadmin hanya dapat mengelola akun anggota dan tidak dapat melihat case, statistik, atau data milik anggota lain; RLS `cases` tetap per pemilik. Pembuatan superadmin pertama dilakukan manual lewat SQL (lihat `SUPABASE_SETUP.md`).
+
+Setelah kata sandi berhasil diatur ulang, semua sesi pengguna dicabut dan pengguna diminta masuk kembali dengan kata sandi baru. Tautan reset memiliki masa berlaku terbatas; bila kedaluwarsa atau sudah dipakai, pengguna dapat meminta tautan baru dari `/forgot-password`.
 
 ## 1. Pasang bookmarklet (sekali saja)
 

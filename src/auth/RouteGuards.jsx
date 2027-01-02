@@ -46,6 +46,19 @@ export function ProtectedRoute({ children }) {
   return children;
 }
 
+export function SuperadminRoute({ children }) {
+  const auth = useAuth();
+
+  if (auth.status === 'loading') return <AuthGate />;
+  if (auth.status === 'error') {
+    return <AuthErrorScreen message={auth.error} onRetry={auth.retry} />;
+  }
+  if (auth.status !== 'authenticated' || auth.user?.role !== 'superadmin') {
+    return <Navigate to="/" replace />;
+  }
+  return children;
+}
+
 export function PublicOnlyRoute({ children }) {
   const auth = useAuth();
   const location = useLocation();

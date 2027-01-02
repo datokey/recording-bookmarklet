@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Lock, LogIn } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, Lock, LogIn } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 
 function safeRedirectTarget(value) {
@@ -24,6 +24,8 @@ export default function LoginView() {
   const hashHandledRef = useRef(false);
 
   const confirmInvalid = searchParams.get('confirm') === 'invalid';
+  const accountInactive = searchParams.get('account') === 'inactive';
+  const resetSuccess = searchParams.get('reset') === 'success';
   const target = safeRedirectTarget(location.state?.from);
 
   // Dukung template email default Supabase yang mengirim token di fragmen URL.
@@ -35,6 +37,8 @@ export default function LoginView() {
     if (!rawHash) return;
 
     const params = new URLSearchParams(rawHash);
+    // Tautan reset kata sandi template default ditangani di App (recovery).
+    if (params.get('type') === 'recovery') return;
     const refreshToken = params.get('refresh_token');
     if (!refreshToken) return;
 
@@ -67,8 +71,8 @@ export default function LoginView() {
 
     setSubmitting(true);
     try {
-      await auth.login(trimmedEmail, password);
-      navigate(target, { replace: true });
+      const signedInUser = await auth.login(trimmedEmail, password);
+      navigate(signedInUser?.mustChangePassword ? '/change-password' : target, { replace: true });
     } catch (err) {
       setError(err?.message || 'Gagal masuk. Coba lagi.');
     } finally {
@@ -91,11 +95,23 @@ export default function LoginView() {
           </div>
         </div>
 
-        {(confirmInvalid || error) && (
+        {resetSuccess && !error && (
+          <div className="auth-success" role="status">
+            <CheckCircle2 size={18} strokeWidth={2} aria-hidden="true" />
+            <div>
+              <p className="auth-success-title">Kata sandi berhasil diperbarui</p>
+              <p className="auth-success-desc">Silakan masuk dengan kata sandi baru Anda.</p>
+            </div>
+          </div>
+        )}
+
+        {(confirmInvalid || accountInactive || error) && (
           <div className="auth-alert" role="alert">
             <AlertCircle size={16} strokeWidth={2} aria-hidden="true" />
             <span>
-              {error || 'Tautan konfirmasi tidak valid atau sudah kedaluwarsa. Silakan masuk atau daftar ulang.'}
+              {error || (accountInactive
+                ? 'Akun Anda telah dinonaktifkan. Hubungi superadmin untuk informasi lebih lanjut.'
+                : 'Tautan konfirmasi tidak valid atau sudah kedaluwarsa. Silakan masuk atau daftar ulang.')}
             </span>
           </div>
         )}
@@ -123,7 +139,12 @@ export default function LoginView() {
               />
             </div>
             <div className="field">
-              <label className="field-label" htmlFor="login-password">Kata sandi</label>
+              <div className="label-row">
+                <label className="field-label" htmlFor="login-password">Kata sandi</label>
+                <Link className="auth-link auth-field-link" to="/forgot-password">
+                  Lupa kata sandi?
+                </Link>
+              </div>
               <input
                 className="input"
                 id="login-password"

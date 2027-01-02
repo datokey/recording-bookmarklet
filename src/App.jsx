@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import Header from './components/Header';
 import NavTabs from './components/NavTabs';
 import RecorderView from './components/RecorderView';
@@ -8,12 +8,16 @@ import StatisticsView from './components/StatisticsView';
 import SettingsView from './components/SettingsView';
 import LoginView from './components/LoginView';
 import RegisterView from './components/RegisterView';
+import ForgotPasswordView from './components/ForgotPasswordView';
+import ResetPasswordView from './components/ResetPasswordView';
+import ChangePasswordView from './components/ChangePasswordView';
+import AdminMembersView from './components/AdminMembersView';
 import EditCaseDialog from './components/EditCaseDialog';
 import DeleteCaseDialog from './components/DeleteCaseDialog';
 import CopyDialog from './components/CopyDialog';
 import Toast from './components/Toast';
 import { useAuth } from './auth/AuthProvider';
-import { ProtectedRoute, PublicOnlyRoute } from './auth/RouteGuards';
+import { ProtectedRoute, PublicOnlyRoute, SuperadminRoute } from './auth/RouteGuards';
 import {
   listCases,
   createCase,
@@ -24,6 +28,7 @@ import {
 } from './lib/caseService';
 import { fetchStatistics } from './lib/statisticsService';
 import { getJakartaDateKey, resolveCaseIdentifier } from './lib/payloadValidator';
+import { parsePasswordRecoveryHash } from './lib/passwordRecovery';
 
 const THEME_KEY = 'ticket-prep-theme';
 const THEME_ORDER = ['light', 'dark', 'system'];
@@ -163,13 +168,53 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [copyDialog, setCopyDialog] = useState({ open: false, text: '', description: '' });
 
+  const [recoveryFragment] = useState(() => parsePasswordRecoveryHash(window.location.hash));
+  const [recoveryState, setRecoveryState] = useState(() => (recoveryFragment ? 'exchanging' : 'idle'));
+  const recoveryHandledRef = useRef(false);
+
   const toastIdRef = useRef(0);
   const toastTimerRef = useRef(null);
   const toastLeaveTimerRef = useRef(null);
 
-  const authenticated = auth.status === 'authenticated' && !!auth.user;
+  const loggedIn = auth.status === 'authenticated' && !!auth.user;
+  const mustChangePassword = loggedIn && auth.user?.mustChangePassword === true;
+  const authenticated = loggedIn && !mustChangePassword;
+  const isSuperadmin = authenticated && auth.user?.role === 'superadmin';
   const pathname = location.pathname;
-  const isAuthPage = pathname === '/login' || pathname === '/register';
+  const isAuthPage = pathname === '/login'
+    || pathname === '/register'
+    || pathname === '/forgot-password'
+    || pathname === '/reset-password'
+    || pathname === '/change-password';
+
+  /* ---------- Password recovery fallback ---------- */
+
+  // Template email default Supabase memverifikasi token lalu me-redirect ke
+  // Site URL dengan token di fragmen URL. Tukar refresh token menjadi cookie
+  // reset HttpOnly di backend, lalu bersihkan URL sebelum lanjut ke form reset.
+  useEffect(() => {
+    if (recoveryHandledRef.current || !recoveryFragment) return undefined;
+    recoveryHandledRef.current = true;
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+
+    if (recoveryFragment.error || !recoveryFragment.refreshToken) {
+      setRecoveryState('idle');
+      navigate('/forgot-password?status=invalid', { replace: true });
+      return undefined;
+    }
+
+    auth
+      .exchangePasswordResetToken(recoveryFragment.refreshToken)
+      .then(() => {
+        setRecoveryState('idle');
+        navigate('/reset-password', { replace: true });
+      })
+      .catch(() => {
+        setRecoveryState('idle');
+        navigate('/forgot-password?status=invalid', { replace: true });
+      });
+    return undefined;
+  }, [auth, navigate, recoveryFragment]);
 
   /* ---------- Theme ---------- */
 
@@ -503,6 +548,19 @@ export default function App() {
     }
   }
 
+  if (recoveryState === 'exchanging') {
+    return (
+      <main className="shell auth-page" id="main">
+        <section className="card auth-card" aria-live="polite">
+          <div className="auth-inline-loading">
+            <span className="spinner" aria-hidden="true" />
+            <span>Menyiapkan halaman atur ulang kata sandi…</span>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   return (
     <>
       <a className="skip-link" href="#main">Lewati ke konten</a>
@@ -515,13 +573,20 @@ export default function App() {
         logoutPending={logoutPending}
       />
 
-      {!isAuthPage && (
+      {!isAuthPage && !mustChangePassword && (
         <NavTabs
           pendingCount={stats ? stats.pendingTotal : 0}
           showPendingBadge={authenticated}
+          isSuperadmin={isSuperadmin}
         />
       )}
 
+      {mustChangePassword ? (
+        <Routes>
+          <Route path="/change-password" element={<ChangePasswordView />} />
+          <Route path="*" element={<Navigate to="/change-password" replace />} />
+        </Routes>
+      ) : (
       <Routes>
         <Route
           path="/"
@@ -551,6 +616,31 @@ export default function App() {
             <PublicOnlyRoute>
               <RegisterView />
             </PublicOnlyRoute>
+          )}
+        />
+
+        <Route path="/forgot-password" element={<ForgotPasswordView />} />
+
+        <Route path="/reset-password" element={<ResetPasswordView />} />
+
+        <Route
+          path="/change-password"
+          element={(
+            <ProtectedRoute>
+              <ChangePasswordView />
+            </ProtectedRoute>
+          )}
+        />
+
+        <Route
+          path="/admin/members"
+          element={(
+            <SuperadminRoute>
+              <AdminMembersView
+                currentUserId={auth.user?.id}
+                onToast={showToast}
+              />
+            </SuperadminRoute>
           )}
         />
 
@@ -612,6 +702,7 @@ export default function App() {
 
         <Route path="*" element={<NotFoundView />} />
       </Routes>
+      )}
 
       <EditCaseDialog
         item={editingCase}

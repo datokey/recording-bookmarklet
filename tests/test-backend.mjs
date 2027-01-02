@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  appendSetCookie,
   assertSameOrigin,
   parseCookies,
   isSecureRequest,
@@ -12,9 +13,28 @@ import {
   isMissingSessionTableError,
 } from '../backend/services/sessionStore.js';
 import {
+  exchangePasswordResetToken,
   normalizeEmail,
+  publicUser,
   validateCredentials,
+  validateNewPassword,
+  verifyEmailToken,
 } from '../backend/services/authService.js';
+import {
+  assertCanCreatePasswordLink,
+  assertCanDeactivateProfile,
+  generateTemporaryPassword,
+} from '../backend/services/memberService.js';
+import {
+  isMissingProfileTableError,
+  isSuperadminProfile,
+  normalizeProfileRow,
+} from '../backend/services/userProfileService.js';
+import {
+  PASSWORD_RESET_TTL_SECONDS,
+  openPasswordResetSession,
+  sealPasswordResetSession,
+} from '../backend/services/passwordResetStore.js';
 import {
   createCase,
   getLastCopiedCase,
@@ -42,6 +62,17 @@ test('parses multiple cookies and decodes values', () => {
   assert.equal(cookies.theme, 'dark');
   assert.equal(cookies.other, 'quoted');
   assert.deepEqual(parseCookies(''), {});
+});
+
+test('appends multiple Set-Cookie headers without overwriting existing cookies', () => {
+  const headers = {};
+  const res = {
+    getHeader(name) { return headers[name.toLowerCase()]; },
+    setHeader(name, value) { headers[name.toLowerCase()] = value; },
+  };
+  appendSetCookie(res, 'a=1; Path=/');
+  appendSetCookie(res, 'b=2; Path=/');
+  assert.deepEqual(headers['set-cookie'], ['a=1; Path=/', 'b=2; Path=/']);
 });
 
 // Origin / CSRF
@@ -112,6 +143,66 @@ test('detects missing auth_sessions table errors and cookie fallback tokens', ()
   assert.equal(isCookieSessionToken(generateSessionToken()), false);
 });
 
+// Password reset cookie session
+test('seals and opens a password reset session with a separate token prefix', () => {
+  const previous = process.env.SESSION_SECRET;
+  process.env.SESSION_SECRET = 'test-password-reset-secret';
+  try {
+    const now = 1_800_000_000_000;
+    const token = sealPasswordResetSession(
+      {
+        userId: 'user-1',
+        email: 'user@example.com',
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+      },
+      { now, ttlSeconds: PASSWORD_RESET_TTL_SECONDS }
+    );
+    assert.ok(token.startsWith('r1.'));
+    assert.equal(isCookieSessionToken(token), false);
+    const opened = openPasswordResetSession(token, { now: now + 60_000 });
+    assert.deepEqual(opened, {
+      userId: 'user-1',
+      email: 'user@example.com',
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expiresAt: new Date(now + PASSWORD_RESET_TTL_SECONDS * 1000).toISOString(),
+    });
+  } finally {
+    if (previous === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = previous;
+  }
+});
+
+test('rejects tampered, expired, and malformed password reset tokens', () => {
+  const previous = process.env.SESSION_SECRET;
+  process.env.SESSION_SECRET = 'test-password-reset-secret';
+  try {
+    const now = 1_800_000_000_000;
+    const token = sealPasswordResetSession(
+      {
+        userId: 'user-1',
+        email: 'user@example.com',
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+      },
+      { now, ttlSeconds: 60 }
+    );
+    const parts = token.split('.');
+    // Ubah karakter pertama ciphertext agar bit data benar-benar berubah
+    // (karakter terakhir base64 bisa berisi bit padding saja).
+    const first = parts[2][0];
+    parts[2] = `${first === 'A' ? 'B' : 'A'}${parts[2].slice(1)}`;
+    assert.equal(openPasswordResetSession(parts.join('.'), { now: now + 1000 }), null);
+    assert.equal(openPasswordResetSession(token, { now: now + 61_000 }), null);
+    assert.equal(openPasswordResetSession('r1.bad', { now }), null);
+    assert.equal(openPasswordResetSession('v1.abc.def.ghi', { now }), null);
+  } finally {
+    if (previous === undefined) delete process.env.SESSION_SECRET;
+    else process.env.SESSION_SECRET = previous;
+  }
+});
+
 // Credentials validation
 test('normalizes email and validates login input', () => {
   assert.equal(normalizeEmail('  User@Example.COM '), 'user@example.com');
@@ -130,6 +221,34 @@ test('enforces minimum password length on registration', () => {
     (err) => err.status === 400
   );
   assert.doesNotThrow(() => validateCredentials('user@example.com', 'longenough', { requireStrong: true }));
+});
+
+test('validates the new password for password reset', () => {
+  assert.equal(validateNewPassword('longenough'), 'longenough');
+  assert.throws(() => validateNewPassword(''), (err) => err.status === 400 && /wajib diisi/.test(err.message));
+  assert.throws(() => validateNewPassword('short'), (err) => err.status === 400 && /minimal 8/.test(err.message));
+  assert.throws(
+    () => validateNewPassword('x'.repeat(201)),
+    (err) => err.status === 400 && /terlalu panjang/.test(err.message)
+  );
+});
+
+await testAsync('email confirmation endpoint rejects recovery tokens', async () => {
+  await assert.rejects(
+    () => verifyEmailToken({ tokenHash: 'dummy-token', type: 'recovery' }),
+    (err) => err instanceof HttpError && err.status === 400
+  );
+});
+
+await testAsync('password reset token exchange rejects missing refresh token', async () => {
+  await assert.rejects(
+    () => exchangePasswordResetToken(''),
+    (err) => err instanceof HttpError && err.status === 401
+  );
+  await assert.rejects(
+    () => exchangePasswordResetToken(null),
+    (err) => err instanceof HttpError && err.status === 401
+  );
 });
 
 // Case creation status
@@ -437,6 +556,137 @@ await testAsync('listCases includes lastCopied metadata', async () => {
     caseId: 'case-9',
     copiedAt: '2027-01-01T03:00:00.000Z',
   });
+});
+
+// Superadmin role & member management
+test('normalizes missing profile as active member without password change', () => {
+  assert.deepEqual(normalizeProfileRow(null, 'user-1', 'user@example.com'), {
+    userId: 'user-1',
+    email: 'user@example.com',
+    role: 'member',
+    isActive: true,
+    mustChangePassword: false,
+    createdAt: null,
+  });
+});
+
+test('normalizes superadmin profile flags from database row', () => {
+  const profile = normalizeProfileRow({
+    user_id: 'user-1',
+    email: 'admin@example.com',
+    role: 'superadmin',
+    is_active: false,
+    must_change_password: true,
+    created_at: '2027-01-01T00:00:00.000Z',
+  });
+  assert.equal(profile.role, 'superadmin');
+  assert.equal(profile.isActive, false);
+  assert.equal(profile.mustChangePassword, true);
+  assert.equal(isSuperadminProfile(profile), true);
+  assert.equal(isSuperadminProfile(normalizeProfileRow(null)), false);
+});
+
+test('publicUser exposes role and mustChangePassword from profile only', () => {
+  const user = publicUser(
+    { id: 'user-1', email: 'user@example.com', created_at: '2027-01-01T00:00:00.000Z' },
+    {
+      role: 'superadmin',
+      mustChangePassword: true,
+    }
+  );
+  assert.deepEqual(user, {
+    id: 'user-1',
+    email: 'user@example.com',
+    createdAt: '2027-01-01T00:00:00.000Z',
+    role: 'superadmin',
+    mustChangePassword: true,
+  });
+  const fallback = publicUser({ id: 'user-2', email: 'member@example.com' });
+  assert.equal(fallback.role, 'member');
+  assert.equal(fallback.mustChangePassword, false);
+});
+
+test('detects missing user_profiles table errors', () => {
+  assert.equal(isMissingProfileTableError({
+    code: 'PGRST205',
+    message: "Could not find the table 'public.user_profiles' in the schema cache",
+  }), true);
+  assert.equal(isMissingProfileTableError({
+    code: '42P01',
+    message: 'relation "public.user_profiles" does not exist',
+  }), true);
+  assert.equal(isMissingProfileTableError({ code: '23505', message: 'duplicate key' }), false);
+});
+
+test('generates strong temporary passwords that pass password validation', () => {
+  const first = generateTemporaryPassword();
+  const second = generateTemporaryPassword();
+  assert.equal(first.length, 16);
+  assert.notEqual(first, second);
+  assert.match(first, /[A-Z]/);
+  assert.match(first, /[a-z]/);
+  assert.match(first, /[0-9]/);
+  assert.match(first, /[!@#$%^&*\-_=+]/);
+  assert.equal(validateNewPassword(first), first);
+  assert.throws(() => validateNewPassword('short'), (err) => err.status === 400);
+});
+
+test('superadmin account can never be deactivated or given a member reset link', () => {
+  assert.throws(
+    () => assertCanDeactivateProfile({ role: 'superadmin', is_active: true }),
+    (err) => err.status === 400
+  );
+  assert.throws(
+    () => assertCanCreatePasswordLink({
+      role: 'superadmin',
+      is_active: true,
+      email: 'admin@example.com',
+    }),
+    (err) => err.status === 400
+  );
+  assert.doesNotThrow(() => assertCanDeactivateProfile({ role: 'member', is_active: true }));
+});
+
+test('password reset links are rejected for inactive members and allowed for active members', () => {
+  assert.throws(
+    () => assertCanCreatePasswordLink({
+      role: 'member',
+      is_active: false,
+      email: 'member@example.com',
+    }),
+    (err) => err.status === 400 && /nonaktif/i.test(err.message)
+  );
+  assert.doesNotThrow(() => assertCanCreatePasswordLink({
+    role: 'member',
+    is_active: true,
+    email: 'member@example.com',
+  }));
+});
+
+await testAsync('user_profiles migration enforces server-only access and superadmin role constraint', async () => {
+  const fs = await import('node:fs/promises');
+  const sql = await fs.readFile(
+    new URL('../supabase/migrations/20270102000001_user_profiles.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(sql, /create table if not exists public\.user_profiles/i);
+  assert.match(sql, /role in \('superadmin', 'member'\)/i);
+  assert.match(sql, /must_change_password boolean not null default false/i);
+  assert.match(sql, /alter table public\.user_profiles enable row level security/i);
+  assert.match(sql, /revoke all on public\.user_profiles from anon/i);
+  assert.match(sql, /revoke all on public\.user_profiles from authenticated/i);
+  assert.match(sql, /create table if not exists public\.admin_audit_log/i);
+  assert.match(sql, /after insert or update of email on auth\.users/i);
+});
+
+await testAsync('migration SQL is idempotent for profile triggers and backfills existing users', async () => {
+  const fs = await import('node:fs/promises');
+  const sql = await fs.readFile(
+    new URL('../supabase/migrations/20270102000001_user_profiles.sql', import.meta.url),
+    'utf8'
+  );
+  assert.match(sql, /drop trigger if exists trg_auth_users_profile_sync on auth\.users/i);
+  assert.match(sql, /insert into public\.user_profiles[\s\S]*from auth\.users/i);
 });
 
 console.log(`\nALL ${passed} BACKEND TESTS PASSED`);

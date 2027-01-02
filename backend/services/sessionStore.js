@@ -225,3 +225,12 @@ export async function deleteSessionByToken(token) {
     .eq('token_hash', hashSessionToken(token));
   if (error && !isMissingSessionTableError(error)) throw error;
 }
+
+export async function deleteSessionsByUserId(userId) {
+  if (!userId) return;
+  const { error } = await getServiceClient()
+    .from('auth_sessions')
+    .delete()
+    .eq('user_id', userId);
+  if (error && !isMissingSessionTableError(error)) throw error;
+}

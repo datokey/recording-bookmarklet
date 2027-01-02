@@ -4,14 +4,16 @@ const TABS = [
   { to: '/', label: 'Case Recorder', end: true },
   { to: '/cases', label: 'Case Management' },
   { to: '/statistics', label: 'Statistics' },
+  { to: '/admin/members', label: 'Anggota', superadminOnly: true },
   { to: '/settings', label: 'Settings' },
 ];
 
-export default function NavTabs({ pendingCount, showPendingBadge }) {
+export default function NavTabs({ pendingCount, showPendingBadge, isSuperadmin = false }) {
+  const visibleTabs = TABS.filter((tab) => !tab.superadminOnly || isSuperadmin);
   return (
     <nav className="workspace-nav" aria-label="Navigasi workspace">
       <div className="shell workspace-nav-inner">
-        {TABS.map((tab) => (
+        {visibleTabs.map((tab) => (
           <NavLink
             key={tab.to}
             to={tab.to}

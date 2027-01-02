@@ -88,12 +88,22 @@ function cookieAttributes(req, maxAgeSeconds) {
   return parts.join('; ');
 }
 
+export function appendSetCookie(res, cookie) {
+  if (!cookie) return;
+  const existing = typeof res.getHeader === 'function' ? res.getHeader('Set-Cookie') : undefined;
+  if (!existing) {
+    res.setHeader('Set-Cookie', cookie);
+    return;
+  }
+  res.setHeader('Set-Cookie', Array.isArray(existing) ? [...existing, cookie] : [existing, cookie]);
+}
+
 export function setSessionCookie(req, res, token, maxAgeSeconds) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; ${cookieAttributes(req, maxAgeSeconds)}`);
+  appendSetCookie(res, `${SESSION_COOKIE}=${encodeURIComponent(token)}; ${cookieAttributes(req, maxAgeSeconds)}`);
 }
 
 export function clearSessionCookie(req, res) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE}=; ${cookieAttributes(req, 0)}`);
+  appendSetCookie(res, `${SESSION_COOKIE}=; ${cookieAttributes(req, 0)}`);
 }
 
 export function getOrigin(req) {

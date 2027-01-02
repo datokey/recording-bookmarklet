@@ -3,6 +3,7 @@ import * as utils from '../src/lib/payloadValidator.js';
 import * as stats from '../src/lib/statisticsService.js';
 import { MERCHANTS } from '../src/data/merchants.js';
 import * as merchantSearch from '../src/lib/merchantSearch.js';
+import { parsePasswordRecoveryHash } from '../src/lib/passwordRecovery.js';
 
 let passed = 0;
 function test(name, fn) {
@@ -302,6 +303,35 @@ test('computes statistics breakdown per case origin (Customer Care vs Merchant)'
   assert.equal(merchant.recordedTotal, 1);
   assert.equal(merchant.pendingTotal, 1);
   assert.equal(merchant.last7Days.find((d) => d.date === '2026-12-30').count, 1);
+});
+
+// Password recovery fragment (default Supabase email template)
+test('parses recovery redirect fragment with refresh token', () => {
+  const parsed = parsePasswordRecoveryHash(
+    '#access_token=abc&refresh_token=refresh-123&expires_in=3600&token_type=bearer&type=recovery'
+  );
+  assert.deepEqual(parsed, { refreshToken: 'refresh-123', error: '' });
+});
+
+test('parses recovery redirect fragment error', () => {
+  const parsed = parsePasswordRecoveryHash(
+    '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid'
+  );
+  assert.deepEqual(parsed, { refreshToken: '', error: 'access_denied' });
+});
+
+test('marks recovery fragment without refresh token as invalid', () => {
+  assert.deepEqual(parsePasswordRecoveryHash('#type=recovery'), {
+    refreshToken: '',
+    error: 'invalid',
+  });
+});
+
+test('ignores non-recovery fragments and empty hashes', () => {
+  assert.equal(parsePasswordRecoveryHash(''), null);
+  assert.equal(parsePasswordRecoveryHash('#'), null);
+  assert.equal(parsePasswordRecoveryHash('#access_token=a&refresh_token=b&type=signup'), null);
+  assert.equal(parsePasswordRecoveryHash('#some-anchor'), null);
 });
 
 console.log(`\nALL ${passed} TESTS PASSED`);

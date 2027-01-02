@@ -80,6 +80,52 @@ export function AuthProvider({ children }) {
     return data;
   }, []);
 
+  const requestPasswordReset = useCallback(async (email) => {
+    return apiFetch('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { email },
+      skipAuthEvent: true,
+    });
+  }, []);
+
+  const exchangePasswordResetToken = useCallback(async (refreshToken) => {
+    return apiFetch('/api/auth/reset-password/exchange', {
+      method: 'POST',
+      body: { refreshToken },
+      skipAuthEvent: true,
+    });
+  }, []);
+
+  const checkPasswordResetSession = useCallback(async () => {
+    return apiFetch('/api/auth/reset-password/status', { skipAuthEvent: true });
+  }, []);
+
+  const resetPassword = useCallback(async (password) => {
+    const data = await apiFetch('/api/auth/reset-password', {
+      method: 'POST',
+      body: { password },
+      skipAuthEvent: true,
+    });
+    requestIdRef.current += 1;
+    setUser(null);
+    setError('');
+    setStatus('anonymous');
+    return data;
+  }, []);
+
+  const changePassword = useCallback(async (password) => {
+    const data = await apiFetch('/api/auth/change-password', {
+      method: 'POST',
+      body: { password },
+      skipAuthEvent: true,
+    });
+    requestIdRef.current += 1;
+    setUser(null);
+    setError('');
+    setStatus('anonymous');
+    return data;
+  }, []);
+
   const completeSession = useCallback(async (refreshToken) => {
     const data = await apiFetch('/api/auth/session', {
       method: 'POST',
@@ -109,8 +155,27 @@ export function AuthProvider({ children }) {
     register,
     logout,
     completeSession,
+    requestPasswordReset,
+    exchangePasswordResetToken,
+    checkPasswordResetSession,
+    resetPassword,
+    changePassword,
     retry: checkSession,
-  }), [status, user, error, login, register, logout, completeSession, checkSession]);
+  }), [
+    status,
+    user,
+    error,
+    login,
+    register,
+    logout,
+    completeSession,
+    requestPasswordReset,
+    exchangePasswordResetToken,
+    checkPasswordResetSession,
+    resetPassword,
+    changePassword,
+    checkSession,
+  ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

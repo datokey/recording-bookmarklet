@@ -1,4 +1,5 @@
-import { LogOut, ShieldCheck, User } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { KeyRound, LogOut, ShieldCheck, User } from 'lucide-react';
 
 export default function SettingsView({ user, onLogout, logoutPending }) {
   return (
@@ -31,12 +32,25 @@ export default function SettingsView({ user, onLogout, logoutPending }) {
             <div className="account-row">
               <span className="account-label">
                 <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
+                Peran
+              </span>
+              <span className="account-value">
+                {user?.role === 'superadmin' ? 'Superadmin' : 'Anggota'}
+              </span>
+            </div>
+            <div className="account-row">
+              <span className="account-label">
+                <ShieldCheck size={14} strokeWidth={2} aria-hidden="true" />
                 ID Pengguna
               </span>
               <span className="account-value account-value--mono">{user?.id || '—'}</span>
             </div>
           </div>
           <div className="ws-form-actions">
+            <Link className="btn btn-secondary btn-sm" to="/change-password">
+              <KeyRound size={14} strokeWidth={2} aria-hidden="true" />
+              Ganti kata sandi
+            </Link>
             <button
               className="btn btn-secondary btn-sm"
               type="button"

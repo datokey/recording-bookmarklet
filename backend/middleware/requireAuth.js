@@ -11,6 +11,7 @@ import {
   getSessionByToken,
   updateSessionTokens,
 } from '../services/sessionStore.js';
+import { getUserProfile } from '../services/userProfileService.js';
 
 function decodeJwtExp(token) {
   try {
@@ -31,14 +32,18 @@ async function refreshAccessToken(session) {
   const nextAccess = data.session.access_token;
   const nextRefresh = data.session.refresh_token || session.refresh_token;
   const nextCookieToken = await updateSessionTokens(session, nextAccess, nextRefresh);
-  return { accessToken: nextAccess, nextCookieToken };
+  return { accessToken: nextAccess, refreshToken: nextRefresh, nextCookieToken };
 }
 
 /**
  * Validasi cookie sesi dan kembalikan konteks auth.
  * Bila `optional` true, request tanpa sesi valid mengembalikan null (bukan error).
  */
-export async function authenticateRequest(req, res, { optional = false } = {}) {
+export async function authenticateRequest(
+  req,
+  res,
+  { optional = false, allowPasswordChangeRequired = false } = {}
+) {
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
   if (!token) {
     if (optional) return null;
@@ -59,6 +64,17 @@ export async function authenticateRequest(req, res, { optional = false } = {}) {
     throw new HttpError(401, 'Sesi tidak valid atau telah berakhir. Silakan masuk kembali.');
   }
 
+  const profile = await getUserProfile(session.user_id, session.email || '');
+  if (!profile.isActive) {
+    await deleteSession(session.id).catch(() => {});
+    clearSessionCookie(req, res);
+    if (optional) return null;
+    throw new HttpError(401, 'Akun Anda telah dinonaktifkan. Silakan hubungi superadmin.');
+  }
+  if (profile.mustChangePassword && !allowPasswordChangeRequired) {
+    throw new HttpError(403, 'Anda harus mengganti kata sandi sementara terlebih dahulu.');
+  }
+
   let accessToken = session.access_token;
   const exp = decodeJwtExp(accessToken);
   const needsRefresh = !exp || exp * 1000 - Date.now() < 60_000;
@@ -77,6 +93,9 @@ export async function authenticateRequest(req, res, { optional = false } = {}) {
       throw new HttpError(401, 'Sesi berakhir. Silakan masuk kembali.');
     }
     accessToken = refreshed.accessToken;
+    // Pastikan handler (mis. change-password) memakai token Supabase terbaru.
+    session.access_token = refreshed.accessToken;
+    session.refresh_token = refreshed.refreshToken;
     if (refreshed.nextCookieToken) {
       const remainingSeconds = Math.max(
         1,
@@ -87,9 +106,23 @@ export async function authenticateRequest(req, res, { optional = false } = {}) {
   }
 
   return {
-    user: { id: session.user_id, email: session.email || '' },
+    user: {
+      id: session.user_id,
+      email: session.email || '',
+      role: profile.role,
+      mustChangePassword: profile.mustChangePassword,
+    },
+    profile,
     session,
     accessToken,
     supabase: getUserClient(accessToken),
   };
+}
+
+export async function requireSuperadmin(req, res) {
+  const auth = await authenticateRequest(req, res);
+  if (auth.profile?.role !== 'superadmin') {
+    throw new HttpError(403, 'Akses hanya untuk superadmin.');
+  }
+  return auth;
 }
